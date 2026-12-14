@@ -5,28 +5,15 @@ import math
 import re
 from collections import defaultdict
 from pathlib import Path
-from tempfile import NamedTemporaryFile
 
 from .identity import LEGACY_PREFIX, MEDIA_PREFIX, legacy_media_id
 from .library import restore_favorites
+from .settings import write_json
 
 PROFILE_FORMAT = "music-local-profile"
 PROFILE_VERSION = 1
 HEX32 = re.compile(r"[0-9a-f]{32}")
 HEX64 = re.compile(r"[0-9a-f]{64}")
-
-
-def write_json(path: Path, data: dict) -> None:
-    temporary = None
-    try:
-        with NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as output:
-            temporary = Path(output.name)
-            json.dump(data, output, ensure_ascii=False, allow_nan=False)
-            output.write("\n")
-        temporary.replace(path)
-    finally:
-        if temporary is not None:
-            temporary.unlink(missing_ok=True)
 
 
 def export_profile(conn, destination: Path) -> dict:

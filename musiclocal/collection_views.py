@@ -5,11 +5,13 @@ from pathlib import Path
 
 from PyQt6.QtCore import QObject, QRunnable, Qt, pyqtSignal
 from PyQt6.QtWidgets import (
-    QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem, QPushButton,
+    QFrame, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem, QPushButton,
     QVBoxLayout, QWidget,
 )
 
 from . import playlists
+from .design import MUTED
+from .visuals import ElidedLabel
 
 ITEM_DATA = Qt.ItemDataRole.UserRole
 
@@ -53,14 +55,31 @@ class OverviewPage(QWidget):
     recap_requested = pyqtSignal()
     track_requested = pyqtSignal(str)
 
-    def __init__(self):
+    def __init__(self, cover):
         super().__init__()
+        self.cover = cover
         root = _page(self, "Главная")
-        self.current = _caption()
-        root.addWidget(self.current)
-        actions = QHBoxLayout()
+        hero = QFrame()
+        hero.setObjectName("OverviewHero")
+        hero_layout = QHBoxLayout(hero)
+        hero_layout.setContentsMargins(16, 14, 18, 14)
+        hero_layout.setSpacing(18)
+        hero_layout.addWidget(self.cover)
+        info = QVBoxLayout()
+        info.setSpacing(5)
+        info.addStretch()
+        self.current = ElidedLabel()
+        self.current.setObjectName("OverviewTrack")
+        info.addWidget(self.current)
+        self.artist = ElidedLabel(color=MUTED)
+        info.addWidget(self.artist)
+        info.addStretch()
+        hero_layout.addLayout(info, 1)
         self.resume = _button("Продолжить", self.continue_requested.emit, prominent=True)
-        actions.addWidget(self.resume)
+        hero_layout.addWidget(self.resume)
+        root.addWidget(hero)
+
+        actions = QHBoxLayout()
         actions.addWidget(_button("Все композиции", self.library_requested.emit))
         actions.addWidget(_button("Плейлисты", self.playlists_requested.emit))
         actions.addWidget(_button("Итоги года", self.recap_requested.emit))
@@ -81,9 +100,19 @@ class OverviewPage(QWidget):
     def set_track(self, track):
         self.resume.setEnabled(bool(track))
         if not track:
-            self.current.setText("Выбери композицию в медиатеке.")
+            self.current.setText("Моя медиатека")
+            self.artist.setText("Выбери композицию, чтобы начать слушать.")
+            self.cover.reset()
             return
-        self.current.setText(f'{track["track_name"]}  ·  {track.get("track_artist") or track.get("artist")}')
+        self.current.setText(track["track_name"])
+        self.artist.setText(track.get("track_artist") or track.get("artist") or "")
+        fallback = track.get("cover_path") or ""
+        self.cover.load_track(track["file_path"], fallback)
+
+    def set_playing(self, playing):
+        text = "Пауза" if playing else "Продолжить"
+        if self.resume.text() != text:
+            self.resume.setText(text)
 
     def set_recent(self, rows, error=False):
         self.recent.clear()

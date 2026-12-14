@@ -2,6 +2,7 @@
 
 import os
 from pathlib import Path
+from threading import Event
 
 from mutagen import File as MutagenFile
 from mutagen.mp3 import MP3
@@ -34,8 +35,12 @@ class ScanTask(QRunnable):
         self._find_folder_cover_bytes = find_folder_cover_bytes
         self._extract_embedded_cover = extract_embedded_cover
         self._save_cover_bytes = save_cover_bytes
+        self._cancelled = Event()
         self.signals = ScanSignals()
         self.setAutoDelete(True)
+
+    def cancel(self) -> None:
+        self._cancelled.set()
 
     @staticmethod
     def _path_key(path) -> str:
@@ -188,6 +193,8 @@ class ScanTask(QRunnable):
             walk_errors = []
             files = []
             for root, _dirs, names in os.walk(self.folder, onerror=walk_errors.append):
+                if self._cancelled.is_set():
+                    return
                 for name in names:
                     path = Path(root) / name
                     if path.suffix.lower() in AUDIO_EXTENSIONS:
@@ -246,6 +253,8 @@ class ScanTask(QRunnable):
             failed = 0
 
             for index, path in enumerate(files, start=1):
+                if self._cancelled.is_set():
+                    return
                 try:
                     resolved_path = path.resolve()
                 except (OSError, RuntimeError):
@@ -419,6 +428,8 @@ class ScanTask(QRunnable):
                 "DELETE FROM albums WHERE NOT EXISTS "
                 "(SELECT 1 FROM tracks WHERE tracks.album_id=albums.id)"
             )
+            if self._cancelled.is_set():
+                return
             library.restore_favorites(conn)
             library.link_listening_history(conn)
             conn.commit()

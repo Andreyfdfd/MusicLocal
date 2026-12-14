@@ -156,19 +156,21 @@ def search_tracks(
     }
     direction = "DESC" if reverse else "ASC"
     order = order_map.get(sort_mode, order_map["Название"])
-    pattern = f"%{query.strip()}%"
+    keyword = query.strip().casefold()
+    keyword = keyword.replace("!", "!!").replace("%", "!%").replace("_", "!_")
+    pattern = f"%{keyword}%"
     sql = _base_track_sql()
     conditions: list[str] = []
     args: list[object] = []
 
     if query.strip():
         conditions.append(
-            "(CASEFOLD(t.track_name) LIKE CASEFOLD(?) "
-            "OR CASEFOLD(t.track_artist) LIKE CASEFOLD(?) "
-            "OR CASEFOLD(a.artist) LIKE CASEFOLD(?) "
-            "OR CASEFOLD(a.album_name) LIKE CASEFOLD(?) "
-            "OR CASEFOLD(t.genre) LIKE CASEFOLD(?) "
-            "OR CASEFOLD(t.file_path) LIKE CASEFOLD(?))"
+            "(CASEFOLD(t.track_name) LIKE ? ESCAPE '!' "
+            "OR CASEFOLD(t.track_artist) LIKE ? ESCAPE '!' "
+            "OR CASEFOLD(a.artist) LIKE ? ESCAPE '!' "
+            "OR CASEFOLD(a.album_name) LIKE ? ESCAPE '!' "
+            "OR CASEFOLD(t.genre) LIKE ? ESCAPE '!' "
+            "OR CASEFOLD(t.file_path) LIKE ? ESCAPE '!')"
         )
         args.extend([pattern] * 6)
     if artist:

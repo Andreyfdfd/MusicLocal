@@ -3,7 +3,7 @@
 import json
 import random
 
-from .transfer import write_json
+from .settings import write_json
 
 
 def _relative_key(value):

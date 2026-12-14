@@ -462,6 +462,12 @@ def apply_stylesheet(window) -> None:
             font-size: 11px;
         }}
         QProgressBar::chunk {{ background: {ACCENT}; border-radius: 7px; }}
+        #OverviewHero {{
+            background: rgba(25, 25, 29, 232);
+            border: 1px solid {BORDER};
+            border-radius: 14px;
+        }}
+        #OverviewTrack {{ font-size: 25px; font-weight: 700; }}
         #CollectionList {{
             background: rgba(25, 25, 29, 218);
             border: 1px solid {BORDER};
@@ -473,7 +479,6 @@ def apply_stylesheet(window) -> None:
         #CollectionList::item:hover {{ background: {SURFACE_HOVER}; }}
         #CollectionList::item:selected {{ background: {SURFACE_ACTIVE}; color: {ACCENT}; }}
         #CollectionList:focus {{ border-color: {ACCENT}; }}
-        #SectionTitle {{ font-size: 19px; font-weight: 700; }}
         QMenu {{
             background: #202024;
             color: white;

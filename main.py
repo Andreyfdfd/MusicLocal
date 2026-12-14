@@ -416,6 +416,8 @@ from mutagen.mp3 import MP3
 from mutagen.mp4 import MP4
 
 from PyQt6.QtCore import (
+    QCoreApplication,
+    QEvent,
     Qt,
     QObject,
     QRunnable,
@@ -961,8 +963,8 @@ class WorkerSignals(QObject):
 class CoverTaskRegistry(QObject):
     """Retain QRunnable instances and their signals until Qt delivers results."""
 
-    def __init__(self):
-        super().__init__()
+    def __init__(self, parent):
+        super().__init__(parent)
         self._tasks: dict[int, QRunnable] = {}
 
     def start(self, task: QRunnable) -> None:
@@ -976,7 +978,13 @@ class CoverTaskRegistry(QObject):
         self._tasks.pop(int(task_id), None)
 
 
-COVER_TASK_REGISTRY = CoverTaskRegistry()
+def cover_task_registry() -> CoverTaskRegistry:
+    app = QApplication.instance()
+    registry = getattr(app, "_local_music_cover_tasks", None)
+    if registry is None:
+        registry = CoverTaskRegistry(app)
+        app._local_music_cover_tasks = registry
+    return registry
 
 
 class CoverTask(QRunnable):
@@ -1060,7 +1068,7 @@ class AsyncCover(QLabel):
             return
         task = CoverTask(path, self.size_px, self.token)
         task.signals.ready.connect(self._on_ready)
-        COVER_TASK_REGISTRY.start(task)
+        cover_task_registry().start(task)
 
     def load_track(self, audio_path: str, fallback_path: Optional[str] = None) -> None:
         """Load embedded per-track artwork asynchronously, with local fallbacks."""
@@ -1068,7 +1076,7 @@ class AsyncCover(QLabel):
         self.setPixmap(make_placeholder(self.size_px, self.radius))
         task = TrackCoverTask(audio_path, fallback_path, self.size_px, self.token)
         task.signals.ready.connect(self._on_ready)
-        COVER_TASK_REGISTRY.start(task)
+        cover_task_registry().start(task)
 
     def reset(self) -> None:
         self.token += 1
@@ -1111,7 +1119,11 @@ class CoverRepairTask(QRunnable):
         super().__init__()
         self.folder = folder.resolve()
         self.signals = CoverRepairSignals()
+        self._cancelled = threading.Event()
         self.setAutoDelete(True)
+
+    def cancel(self) -> None:
+        self._cancelled.set()
 
     def run(self) -> None:
         conn = None
@@ -1122,6 +1134,8 @@ class CoverRepairTask(QRunnable):
             total = len(albums)
 
             for index, (album_id, album_artist, album_name, cover_path) in enumerate(albums, start=1):
+                if self._cancelled.is_set():
+                    return
                 if cover_path and is_valid_cover_file(str(cover_path)):
                     if index == 1 or index % 30 == 0 or index == total:
                         self.signals.progress.emit(index, total)
@@ -1144,6 +1158,8 @@ class CoverRepairTask(QRunnable):
                 found = None
                 checked_paths = []
                 for old_path, relative in track_rows:
+                    if self._cancelled.is_set():
+                        return
                     if relative:
                         candidate = self.folder / Path(relative)
                     else:
@@ -1513,6 +1529,7 @@ class Sidebar(QFrame):
         button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
         button.setIconSize(QSize(20, 20))
         button.setMinimumHeight(36)
+        button.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         button.setFont(QFont("Segoe UI", 12))
         button.setToolTip(title)
         button.toggled.connect(lambda checked, b=button, key=icon_key: b.setIcon(self._icon_for(key, checked)))
@@ -1537,7 +1554,7 @@ class Sidebar(QFrame):
 
     def set_music_path(self, path: Optional[Path]) -> None:
         text = str(path) if path else "Папка не выбрана"
-        self.path_label.setText(text)
+        self.path_label.setText((path.name or text) if path else text)
         self.path_label.setToolTip(text)
 
 
@@ -3022,13 +3039,16 @@ class PlayerBar(QFrame):
         f = QFont("Segoe UI", 10)
         f.setWeight(QFont.Weight.DemiBold)
         self.title.setFont(f)
+        self.title.setMinimumHeight(20)
         info.addWidget(self.title)
-        self.artist = ClickableElidedLabel("—", MUTED)
+        self.artist = ClickableElidedLabel("—", MUTED, compact=True)
         self.artist.setFont(QFont("Segoe UI", 9))
+        self.artist.setMinimumHeight(18)
         self.artist.clicked.connect(lambda: self.artist_clicked.emit(self.artist.full_text()))
         info.addWidget(self.artist)
-        self.album = ClickableElidedLabel("—", DIM)
+        self.album = ClickableElidedLabel("—", DIM, compact=True)
         self.album.setFont(QFont("Segoe UI", 8))
+        self.album.setMinimumHeight(16)
         self.album.clicked.connect(lambda: self.album_clicked.emit(int(self.current_track.get("album_id") or 0), self.album.full_text()))
         info.addWidget(self.album)
         left.addLayout(info)
@@ -3589,7 +3609,7 @@ class MainWindow(QMainWindow):
         content_layout.addWidget(self.search_header)
 
         self.stack = AnimatedStackedWidget()
-        self.overview = OverviewPage()
+        self.overview = OverviewPage(AsyncCover(92, 12))
         self.overview.continue_requested.connect(self.toggle_play_pause)
         self.overview.library_requested.connect(self.show_library)
         self.overview.playlists_requested.connect(self.show_playlists)
@@ -3754,6 +3774,7 @@ class MainWindow(QMainWindow):
             if initial:
                 self.statusBar().showMessage("Папка с музыкой не выбрана")
             return
+        self._play_after_vlc_init = False
         self._finish_listening_session(completed=False)
         if self.player is not None:
             try:
@@ -3912,6 +3933,8 @@ class MainWindow(QMainWindow):
             overlay.deleteLater()
 
     def _scan_finished(self, success: int, failed: int) -> None:
+        if self._closing:
+            return
         was_silent = self.scan_silent
         self.scan_running = False
         self.scan_silent = False
@@ -4011,6 +4034,8 @@ class MainWindow(QMainWindow):
             )
 
     def start_online_cover_repair(self) -> None:
+        if self._cover_repair_task is not None:
+            self._cover_repair_task.cancel()
         if self._online_cover_repair_task is not None:
             self._online_cover_repair_task.cancel()
             self.home.online_covers_button.setEnabled(False)
@@ -4094,6 +4119,10 @@ class MainWindow(QMainWindow):
         self.stack.setCurrentWidget(self.overview)
         self.sidebar.set_active(self.sidebar.btn_home)
         self.overview.set_track(self.current_track)
+        self.overview.set_playing(self.player_bar.play_btn._playing)
+        self._refresh_recent()
+
+    def _refresh_recent(self) -> None:
         try:
             self.overview.set_recent(fetch_listening_view("История", limit=20))
         except sqlite3.Error:
@@ -4705,6 +4734,7 @@ class MainWindow(QMainWindow):
         self._last_progress_saved_ms = start_position_ms
         self.home.set_now_playing(track, playing=True)
         self.overview.set_track(track)
+        self.overview.set_playing(True)
         self.album_page.track_list.set_playing_path(path)
         self.library.set_playing(path)
         self._begin_listening_session(track)
@@ -4776,6 +4806,7 @@ class MainWindow(QMainWindow):
             self.player.stop()
         self.player_bar.set_playing(False)
         self.home.now.set_playing(False)
+        self.overview.set_playing(False)
         self.now_playing_page.set_playing(False)
 
     def play_next(self, *, ended: bool = False) -> None:
@@ -5027,6 +5058,7 @@ class MainWindow(QMainWindow):
                     self._last_progress_saved_ms = current
                     self._settings_timer.start()
             self.player_bar.set_playing(is_playing)
+            self.overview.set_playing(is_playing)
             self.now_playing_page.set_progress(current, total, is_playing)
 
             if self._listening_active and is_playing:
@@ -5157,6 +5189,11 @@ class MainWindow(QMainWindow):
     # ---------------------------------------------------------------- close
     def closeEvent(self, event) -> None:
         self._closing = True
+        self.content_background.set_ambient_enabled(False)
+        if self._scan_task is not None:
+            self._scan_task.cancel()
+        if self._online_cover_repair_task is not None:
+            self._online_cover_repair_task.cancel()
         self.playback_timer.stop()
         self._settings_timer.stop()
         self.settings["shuffle"] = self.shuffle_enabled
@@ -5196,6 +5233,7 @@ def main() -> int:
     app = QApplication(sys.argv)
     app.setApplicationName(APP_NAME)
     app.setStyle("Fusion")
+    window = None
     try:
         window = MainWindow()
         if window.settings.get("maximized", True):
@@ -5206,6 +5244,15 @@ def main() -> int:
     except Exception as exc:
         QMessageBox.critical(None, "Ошибка запуска Local Music", str(exc))
         return 1
+    finally:
+        if window is not None:
+            if not window._closing:
+                window.close()
+            pool = QThreadPool.globalInstance()
+            pool.clear()
+            pool.waitForDone()
+            window.deleteLater()
+            QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
 
 
 if __name__ == "__main__":

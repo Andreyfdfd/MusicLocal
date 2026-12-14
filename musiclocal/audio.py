@@ -61,7 +61,6 @@ class VLCInitTask(QRunnable):
     def __init__(self):
         super().__init__()
         self.signals = VLCInitSignals()
-        self.setAutoDelete(False)
 
     def run(self) -> None:
         instance = None

@@ -2,6 +2,7 @@
 
 import json
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 from typing import Optional
 
 
@@ -41,7 +42,18 @@ def load_settings(path: Path) -> dict:
     return result
 
 
+def write_json(path: Path, data: dict, *, indent: int | None = None) -> None:
+    temporary = None
+    try:
+        with NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as output:
+            temporary = Path(output.name)
+            json.dump(data, output, ensure_ascii=False, allow_nan=False, indent=indent)
+            output.write("\n")
+        temporary.replace(path)
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
+
+
 def save_settings(path: Path, data: dict) -> None:
-    temp = path.with_suffix(".tmp")
-    temp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
-    temp.replace(path)
+    write_json(path, data, indent=2)

@@ -43,6 +43,8 @@ jobs:
       - name: Build Local Music application
         shell: pwsh
         run: |
+          python prepare_exact_icon.py
+          if ($LASTEXITCODE -ne 0) { throw 'Moon icon generation failed.' }
           python -m PyInstaller --noconfirm --clean --distpath release-staging --workpath build-release "Local Music.spec"
           $app = Join-Path $PWD 'release-staging\YandexMusicLocal'
           if (-not (Test-Path (Join-Path $app 'YandexMusicLocal.exe'))) {
