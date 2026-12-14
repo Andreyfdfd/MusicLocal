@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-Local Music — локальный музыкальный клиент для Windows.
+Music Local — локальный музыкальный клиент для Windows.
 
 Цель этой версии:
     - аккуратная десктопная компоновка в духе Яндекс Музыки;
@@ -372,9 +372,9 @@ def create_desktop_shortcut_async() -> None:
             working_dir = str(executable.parent)
             icon_location = str(icon) if icon else target
             description = (
-                "Локальный музыкальный плеер Local Music — тестовая сборка"
+                f"Локальный музыкальный плеер {APP_NAME} — тестовая сборка"
                 if is_preview
-                else "Локальный музыкальный плеер Local Music"
+                else f"Локальный музыкальный плеер {APP_NAME}"
             )
 
             ps = f"""
@@ -5450,7 +5450,7 @@ def main() -> int:
             window.show()
         return app.exec()
     except Exception as exc:
-        QMessageBox.critical(None, "Ошибка запуска Local Music", str(exc))
+        QMessageBox.critical(None, f"Ошибка запуска {APP_NAME}", str(exc))
         return 1
     finally:
         if window is not None:
