@@ -76,7 +76,7 @@ internal static class Program
         try
         {
             string zip = PreparePackageAsync(root).GetAwaiter().GetResult();
-            string target = Path.Combine(root, "installed");
+            string target = NormalizeInstallDirectory(Path.Combine(root, "installed") + Path.DirectorySeparatorChar);
             string staging = Path.Combine(root, "staging");
             PrepareDeployment(zip, staging, target);
             if (Deploy(staging, target) is not null || !File.Exists(Path.Combine(target, InventoryName)))
@@ -252,6 +252,9 @@ internal static class Program
             StringComparison.OrdinalIgnoreCase);
     }
 
+    internal static string NormalizeInstallDirectory(string path) =>
+        Path.TrimEndingDirectorySeparator(Path.GetFullPath(path.Trim()));
+
     internal static bool IsApplicationRunning()
     {
         return Process.GetProcessesByName("YandexMusicLocal").Any() || Process.GetProcessesByName("Local Music").Any();
@@ -335,12 +338,15 @@ internal static class Program
 
         candidates.Add(DefaultInstallDirectory);
         candidates.Add(Path.Combine(Path.GetDirectoryName(DefaultInstallDirectory)!, "Local Music"));
-        string? desktopTarget = GetShortcutTarget(DesktopShortcutPath);
-        if (!string.IsNullOrWhiteSpace(desktopTarget))
-            candidates.Add(Path.GetDirectoryName(desktopTarget)!);
-        string? startMenuTarget = GetShortcutTarget(StartMenuShortcutPath);
-        if (!string.IsNullOrWhiteSpace(startMenuTarget))
-            candidates.Add(Path.GetDirectoryName(startMenuTarget)!);
+        string desktop = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
+        string programs = Environment.GetFolderPath(Environment.SpecialFolder.Programs);
+        foreach (string shortcut in new[] { DesktopShortcutPath, StartMenuShortcutPath,
+            Path.Combine(desktop, "Local Music.lnk"), Path.Combine(programs, "Local Music", "Local Music.lnk") })
+        {
+            string? target = GetShortcutTarget(shortcut);
+            if (!string.IsNullOrWhiteSpace(target))
+                candidates.Add(Path.GetDirectoryName(target)!);
+        }
 
         return candidates
             .Where(x => !string.IsNullOrWhiteSpace(x))
@@ -649,7 +655,7 @@ internal sealed class SetupForm : Form
         string selectedInstallDirectory;
         try
         {
-            selectedInstallDirectory = Path.GetFullPath(_installPath.Text.Trim());
+            selectedInstallDirectory = Program.NormalizeInstallDirectory(_installPath.Text);
         }
         catch (Exception exception)
         {
