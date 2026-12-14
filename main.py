@@ -52,6 +52,7 @@ from functools import partial
 from itertools import chain
 
 from musiclocal import database, library, listening, playback_queue, playlists, scanning, transfer
+from musiclocal import lunar_flow
 from musiclocal import settings as profile_settings
 from musiclocal.audio import VLCInitTask, VlcAudioEngine
 from musiclocal.contracts import AudioEngine, PlaybackState
@@ -83,8 +84,9 @@ from yearly_recap import fetch_available_years, fetch_yearly_recap
 # ============================================================================
 
 APP_NAME = "Local Music"
+LUNAR_FLOW_PREVIEW = os.environ.get("LOCALMUSIC_LUNAR_FLOW") == "1"
 APP_DIR = Path(os.environ["LOCALMUSIC_PROFILE_DIR"]).expanduser() if os.environ.get("LOCALMUSIC_PROFILE_DIR") else (
-    Path(os.environ.get("LOCALAPPDATA", Path.home())) / "LocalMusic"
+    Path(os.environ.get("LOCALAPPDATA", Path.home())) / ("LocalMusicLunarFlow" if LUNAR_FLOW_PREVIEW else "LocalMusic")
 )
 APP_DIR.mkdir(parents=True, exist_ok=True)
 SETTINGS_PATH = APP_DIR / "settings.json"
@@ -1318,13 +1320,14 @@ class Sidebar(QFrame):
     yearly_recap_clicked = pyqtSignal()
     folder_clicked = pyqtSignal()
 
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, *, lunar=False):
         super().__init__(parent)
-        self.setObjectName("Sidebar")
-        self.setFixedWidth(SIDEBAR_WIDTH)
+        self._lunar = lunar
+        self.setObjectName("LunarSidebar" if lunar else "Sidebar")
+        self.setFixedWidth(lunar_flow.LAYOUT["sidebar_width"] if lunar else SIDEBAR_WIDTH)
 
         root = QVBoxLayout(self)
-        root.setContentsMargins(18, 20, 18, 18)
+        root.setContentsMargins(*(12, 16, 12, 14) if lunar else (18, 20, 18, 18))
         root.setSpacing(3)
 
         logo_row = QHBoxLayout()
@@ -1349,7 +1352,7 @@ class Sidebar(QFrame):
         else:
             logo.setText("☾")
         logo_row.addWidget(logo)
-        logo_text = QLabel("LOCAL MUSIC")
+        logo_text = QLabel("Music Local" if lunar else "LOCAL MUSIC")
         logo_text.setObjectName("LogoText")
         logo_row.addWidget(logo_text)
         logo_row.addStretch()
@@ -1358,7 +1361,10 @@ class Sidebar(QFrame):
         sub = QLabel("Локальная библиотека")
         sub.setObjectName("SidebarSub")
         sub.setContentsMargins(40, 0, 0, 0)
-        root.addWidget(sub)
+        if not lunar:
+            root.addWidget(sub)
+        else:
+            sub.hide()
         root.addSpacing(12)
 
         home = self._make_button("home", "Главная")
@@ -1370,7 +1376,7 @@ class Sidebar(QFrame):
         history = self._make_button("history", "История")
         yearly_recap = self._make_button("yearly", "Итоги года")
         search = self._make_button("search", "Поиск")
-        favorites = self._make_button("favorites", "Любимые треки")
+        favorites = self._make_button("favorites", "Избранное" if lunar else "Любимые треки")
         self.btn_home = home
         self.btn_tracks = tracks
         self.btn_artists = artists
@@ -1382,11 +1388,34 @@ class Sidebar(QFrame):
         self.btn_search = search
         self.btn_favorites = favorites
         root.addWidget(home)
-        for button in (tracks, artists, collection, genres, favorites, playlist_button, history, yearly_recap, search):
-            root.addWidget(button)
+        if lunar:
+            root.addWidget(search)
+            for title, buttons in (
+                ("МЕДИАТЕКА", (tracks, artists, collection, genres, favorites, playlist_button)),
+                ("ПРОСЛУШИВАНИЕ", (history, yearly_recap)),
+            ):
+                root.addSpacing(8)
+                caption = QLabel(title)
+                caption.setObjectName("SidebarCaption")
+                root.addWidget(caption)
+                for button in buttons:
+                    root.addWidget(button)
+            root.addStretch()
+            self._marker = QFrame(self)
+            self._marker.setObjectName("LunarMarker")
+            self._marker.setFixedSize(3, 18)
+            self._marker.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+            self._marker.hide()
+            self._active_button = None
+            self._marker_animation = QPropertyAnimation(self._marker, b"pos", self)
+            self._marker_animation.setEasingCurve(QEasingCurve.Type.OutCubic)
+            self.set_motion("full")
+        else:
+            for button in (tracks, artists, collection, genres, favorites, playlist_button, history, yearly_recap, search):
+                root.addWidget(button)
 
         root.addSpacing(10)
-        sep_label = QLabel("БИБЛИОТЕКА")
+        sep_label = QLabel("НАСТРОЙКИ" if lunar else "БИБЛИОТЕКА")
         sep_label.setObjectName("SidebarCaption")
         root.addWidget(sep_label)
 
@@ -1395,7 +1424,7 @@ class Sidebar(QFrame):
         folder.setAutoExclusive(False)
         self.btn_folder = folder
         root.addWidget(folder)
-        self.btn_profile = self._make_button("profile", "Данные профиля")
+        self.btn_profile = self._make_button("profile", "Профиль" if lunar else "Данные профиля")
         self.btn_profile.setCheckable(False)
         self.btn_profile.setAutoExclusive(False)
         root.addWidget(self.btn_profile)
@@ -1406,9 +1435,10 @@ class Sidebar(QFrame):
         self.path_label.setToolTip("")
         root.addWidget(self.path_label)
 
-        root.addStretch(1)
+        if not lunar:
+            root.addStretch(1)
 
-        status = QLabel("●  offline · локальный режим")
+        status = QLabel("Локальный режим" if lunar else "●  offline · локальный режим")
         status.setObjectName("SidebarStatus")
         root.addWidget(status)
 
@@ -1425,6 +1455,8 @@ class Sidebar(QFrame):
         self.btn_folder.clicked.connect(self.folder_clicked.emit)
 
     def _icon_for(self, icon_key: str, active: bool = False) -> QIcon:
+        if self._lunar:
+            return lunar_flow.icon(icon_key, ACCENT if active else MUTED)
         # Draw icons with Qt primitives rather than SVG so packaged builds do not
         # depend on the optional Qt SVG image plugin.
         pixmap = QPixmap(24, 24)
@@ -1528,7 +1560,7 @@ class Sidebar(QFrame):
         button.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
         button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
         button.setIconSize(QSize(20, 20))
-        button.setMinimumHeight(36)
+        button.setMinimumHeight(32 if self._lunar else 36)
         button.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         button.setFont(QFont("Segoe UI", 12))
         button.setToolTip(title)
@@ -1551,6 +1583,42 @@ class Sidebar(QFrame):
             candidate.blockSignals(True)
             candidate.setChecked(candidate is button)
             candidate.blockSignals(False)
+            if self._lunar:
+                candidate.setIcon(self._icon_for(candidate.property("iconKey"), candidate is button))
+        if self._lunar:
+            self._active_button = button
+            self._position_marker(animate=True)
+
+    def set_motion(self, mode) -> None:
+        self._marker_animation.stop()
+        self._marker_animation.setDuration(lunar_flow.MOTION["navigation_ms"] if mode == "full" else 0)
+        self._position_marker()
+
+    def _position_marker(self, animate=False) -> None:
+        button = self._active_button
+        if button is None or not self.isVisible():
+            self._marker.hide()
+            return
+        target = QPoint(button.x(), button.y() + (button.height() - self._marker.height()) // 2)
+        self._marker_animation.stop()
+        if animate and self._marker.isVisible() and self._marker_animation.duration():
+            self._marker_animation.setStartValue(self._marker.pos())
+            self._marker_animation.setEndValue(target)
+            self._marker_animation.start()
+        else:
+            self._marker.move(target)
+        self._marker.show()
+        self._marker.raise_()
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        if self._lunar:
+            self._position_marker()
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        if self._lunar:
+            self._position_marker()
 
     def set_music_path(self, path: Optional[Path]) -> None:
         text = str(path) if path else "Папка не выбрана"
@@ -3484,13 +3552,15 @@ class MainWindow(QMainWindow):
     vlc_init_completed = pyqtSignal(object, object)
     def __init__(self):
         super().__init__()
-        self.setWindowTitle(APP_NAME)
+        self.setWindowTitle("Music Local" if LUNAR_FLOW_PREVIEW else APP_NAME)
         runtime_icon = _create_runtime_icon()
         if runtime_icon and runtime_icon.is_file():
             self.setWindowIcon(QIcon(str(runtime_icon)))
         self.setMinimumSize(1200, 720)
 
         self.settings = load_settings()
+        self._lunar = LUNAR_FLOW_PREVIEW
+        self._lunar_motion = self.settings.get("lunar_motion", "full")
         configured_folder = configured_music_folder(self.settings)
         self._music_folder_configured = configured_folder is not None
         # Keep a harmless Path placeholder for older UI components; never treat
@@ -3551,6 +3621,9 @@ class MainWindow(QMainWindow):
 
         self._build_ui()
         apply_stylesheet(self)
+        if self._lunar:
+            self.setStyleSheet(self.styleSheet() + lunar_flow.stylesheet())
+            self._set_lunar_motion(self._lunar_motion)
         self._load_saved_view_state()
         self.player_bar.volume_slider.setValue(int(self.settings.get("volume", 70)))
         self.player_bar.set_shuffle(self.shuffle_enabled)
@@ -3565,21 +3638,45 @@ class MainWindow(QMainWindow):
 
     # ------------------------------------------------------------------ UI
     def _update_ambient_background(self, _index: int = 0) -> None:
-        # The ambient wave is a permanent background animation, not a page effect.
-        # Keep it active while switching between Home, Albums, History, Favorites,
-        # Now Playing, Search, and every other page in the stack.
         background = getattr(self, "content_background", None)
-        if background is not None:
+        if background is None:
+            return
+        if getattr(self, "_lunar", False):
+            home_visible = self.stack.currentWidget() is self.overview
+            background.solid_background = home_visible
+            background.set_ambient_enabled(not home_visible and not self.isMinimized() and self._lunar_motion == "full")
+            background.update()
+        else:
             background.set_ambient_enabled(True)
+
+    def _set_lunar_motion(self, mode) -> None:
+        self._lunar_motion = mode if mode in ("full", "reduced", "off") else "full"
+        self.overview.hero.set_motion(self._lunar_motion)
+        self.sidebar.set_motion(self._lunar_motion)
+        self.stack.set_transition_duration(
+            lunar_flow.MOTION["page_ms"] if self._lunar_motion == "full" else 0
+        )
+        self._update_ambient_background()
+
+    def changeEvent(self, event) -> None:
+        super().changeEvent(event)
+        if (event.type() == QEvent.Type.WindowStateChange and getattr(self, "_lunar", False)
+                and hasattr(self, "overview")):
+            self.overview.hero.sync_timer()
+            self._update_ambient_background()
 
     def _build_ui(self) -> None:
         central = QWidget()
         self.setCentralWidget(central)
-        root = QHBoxLayout(central)
+        outer = QVBoxLayout(central)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
+        root = QHBoxLayout()
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(0)
+        outer.addLayout(root, 1)
 
-        self.sidebar = Sidebar()
+        self.sidebar = Sidebar(lunar=self._lunar)
         self.sidebar.home_clicked.connect(self.show_home)
         self.sidebar.tracks_clicked.connect(self.show_library)
         self.sidebar.artists_clicked.connect(self.show_artists)
@@ -3605,11 +3702,23 @@ class MainWindow(QMainWindow):
         root.addWidget(content, 1)
 
         self.search_header = SearchHeader()
+        if self._lunar:
+            self.search_header.setObjectName("LunarSearchHeader")
+            self.search_header.setFixedHeight(lunar_flow.LAYOUT["header_height"])
+            self.search_header.layout().setContentsMargins(lunar_flow.SPACE["gutter"], 0, lunar_flow.SPACE["gutter"], 0)
+            self.search_header.edit.setFixedHeight(38)
+            self.search_header.edit.addAction(lunar_flow.icon("search"), QLineEdit.ActionPosition.LeadingPosition)
+            self.search_header.icon.hide()
         self.search_header.submitted.connect(self.search_now)
         content_layout.addWidget(self.search_header)
 
         self.stack = AnimatedStackedWidget()
-        self.overview = OverviewPage(AsyncCover(92, 12))
+        if self._lunar:
+            self.overview = lunar_flow.LunarOverview()
+            self.overview.history_requested.connect(self.show_history)
+            self.overview.favorites_requested.connect(self.show_favorites)
+        else:
+            self.overview = OverviewPage(AsyncCover(92, 12))
         self.overview.continue_requested.connect(self.toggle_play_pause)
         self.overview.library_requested.connect(self.show_library)
         self.overview.playlists_requested.connect(self.show_playlists)
@@ -3716,9 +3825,16 @@ class MainWindow(QMainWindow):
         player_bar_layout.setContentsMargins(12, 6, 12, 8)
         player_bar_layout.setSpacing(0)
         player_bar_layout.addWidget(self.player_bar)
-        content_layout.addWidget(player_bar_container)
+        if self._lunar:
+            self.player_bar.setObjectName("LunarPlayer")
+            self.player_bar.setFixedHeight(88)
+            self.player_bar.volume_label.setPixmap(lunar_flow.icon("volume").pixmap(20, 20))
+            player_bar_layout.setContentsMargins(0, 0, 0, 0)
+            outer.addWidget(player_bar_container)
+        else:
+            content_layout.addWidget(player_bar_container)
 
-        self.statusBar().setObjectName("StatusBar")
+        self.statusBar().setObjectName("LunarStatus" if self._lunar else "StatusBar")
         self.statusBar().showMessage("Готово")
 
         self.sidebar.set_music_path(
@@ -4271,10 +4387,22 @@ class MainWindow(QMainWindow):
         menu = QMenu(self)
         export_action = menu.addAction("Экспортировать профиль…")
         import_action = menu.addAction("Импортировать профиль…")
+        motion_options = {}
+        if self._lunar:
+            motion = menu.addMenu("Движение")
+            for mode, title in (("full", "Полное"), ("reduced", "Сниженное"), ("off", "Выключено")):
+                action = motion.addAction(title)
+                action.setCheckable(True)
+                action.setChecked(mode == self._lunar_motion)
+                motion_options[action] = mode
         button = self.sidebar.btn_profile
         chosen = menu.exec(button.mapToGlobal(button.rect().bottomLeft()))
         if chosen in (export_action, import_action):
             self._start_profile_transfer(importing=chosen == import_action)
+        elif chosen in motion_options:
+            self._set_lunar_motion(motion_options[chosen])
+            self.settings["lunar_motion"] = self._lunar_motion
+            self._settings_timer.start()
 
     def _start_profile_transfer(self, *, importing: bool) -> None:
         if self._profile_task is not None:

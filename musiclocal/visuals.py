@@ -16,7 +16,7 @@ from PyQt6.QtWidgets import (
     QStyleOptionSlider, QStylePainter, QToolButton, QVBoxLayout, QWidget,
 )
 
-from .design import ACCENT, ACCENT_HOVER, TEXT
+from .design import ACCENT, ACCENT_HOVER, BG, TEXT
 
 
 class ElidedLabel(QLabel):
@@ -655,6 +655,7 @@ class WaveBackground(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, False)
+        self.solid_background = False
         self.setAutoFillBackground(False)
         self._ambient_phase = 0.0
         self._ambient_timer = QTimer(self)
@@ -716,6 +717,10 @@ class WaveBackground(QWidget):
 
     def paintEvent(self, event) -> None:
         painter = QPainter(self)
+        if self.solid_background:
+            painter.fillRect(self.rect(), QColor(BG))
+            painter.end()
+            return
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         width = max(1, self.width())
         height = max(1, self.height())
@@ -766,19 +771,27 @@ class AnimatedStackedWidget(QStackedWidget):
         self._transition_widget = None
         self._transition_effect = None
         self._transition_animation = None
+        self._duration = self.FADE_DURATION_MS
+
+    def set_transition_duration(self, duration: int) -> None:
+        self._clear_transition()
+        self._duration = duration
 
     def setCurrentWidget(self, widget: QWidget) -> None:
         if widget is self.currentWidget():
             return
 
         self._clear_transition()
+        if not self._duration:
+            super().setCurrentWidget(widget)
+            return
         effect = QGraphicsOpacityEffect(widget)
         effect.setOpacity(self.START_OPACITY)
         widget.setGraphicsEffect(effect)
         super().setCurrentWidget(widget)
 
         animation = QPropertyAnimation(effect, b"opacity", self)
-        animation.setDuration(self.FADE_DURATION_MS)
+        animation.setDuration(self._duration)
         animation.setStartValue(self.START_OPACITY)
         animation.setEndValue(1.0)
         animation.setEasingCurve(QEasingCurve.Type.OutCubic)

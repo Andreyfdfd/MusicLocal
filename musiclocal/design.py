@@ -6,6 +6,7 @@ from pathlib import Path
 _TOKENS = json.loads(Path(__file__).with_name("design_tokens.json").read_text(encoding="utf-8"))
 _COLORS = _TOKENS["colors"]
 _DIMENSIONS = _TOKENS["dimensions"]
+LUNAR = _TOKENS["lunar_flow"]
 
 SIDEBAR_WIDTH = _DIMENSIONS["sidebar_width"]
 BOTTOM_PLAYER_HEIGHT = _DIMENSIONS["bottom_player_height"]

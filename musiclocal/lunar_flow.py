@@ -1,0 +1,454 @@
+"""Windows components for the Lunar Flow home prototype."""
+
+import math
+import time
+from collections import deque
+from functools import lru_cache
+from pathlib import Path
+
+from PyQt6.QtCore import QPointF, QRectF, QSize, Qt, QTimer, pyqtSignal
+from PyQt6.QtGui import QBrush, QColor, QIcon, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap
+from PyQt6.QtWidgets import QFrame, QGridLayout, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QPushButton, QVBoxLayout, QWidget
+
+from .collection_views import ITEM_DATA
+from .design import ACCENT, ACCENT_HOVER, ACCENT_PRESSED, BG, BG_DEEP, BORDER, DIM, LUNAR, MUTED, SURFACE, SURFACE_ACTIVE, SURFACE_HOVER, TEXT
+from .visuals import ElidedLabel
+
+SPACE = LUNAR["spacing"]
+RADIUS = LUNAR["radius"]
+TYPE = LUNAR["type"]
+LAYOUT = LUNAR["layout"]
+MOTION = LUNAR["motion"]
+WAVE = LUNAR["wave"]
+MOON_PATH = Path(__file__).resolve().parents[1] / "assets" / "local_music_moon.png"
+
+
+@lru_cache(maxsize=96)
+def icon(key: str, color=MUTED) -> QIcon:
+    """Draw the same 24-unit geometry for navigation and home actions."""
+    paint = QPixmap(48, 48)
+    paint.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(paint)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    painter.scale(2, 2)
+    painter.setPen(QPen(QColor(color), 1.65, Qt.PenStyle.SolidLine,
+                         Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+    path = QPainterPath()
+
+    def line(*points):
+        path.moveTo(*points[0])
+        for point in points[1:]:
+            path.lineTo(*point)
+
+    def ellipse(x, y, w, h):
+        path.addEllipse(QRectF(x, y, w, h))
+
+    if key == "home":
+        line((3, 10), (12, 3.5), (21, 10))
+        line((5.5, 9.5), (5.5, 19.5), (18.5, 19.5), (18.5, 9.5))
+        path.moveTo(9, 19.5)
+        path.lineTo(9, 15)
+        path.quadTo(12, 11, 15, 15)
+        path.lineTo(15, 19.5)
+    elif key in ("tracks", "playlist"):
+        line((3.5, 6), (19, 6))
+        line((3.5, 11), (14, 11))
+        line((3.5, 16), (10.5, 16))
+        if key == "playlist":
+            line((18.5, 18), (18.5, 11), (21, 12))
+            ellipse(14, 16.5, 4.5, 4)
+        else:
+            line((14.5, 16), (20, 16))
+    elif key == "artists":
+        ellipse(8.5, 3.5, 7, 7)
+        path.moveTo(4, 20)
+        path.cubicTo(4, 10.5, 20, 10.5, 20, 20)
+        path.closeSubpath()
+    elif key == "albums":
+        ellipse(3.5, 3.5, 17, 17)
+        ellipse(10, 10, 4, 4)
+        path.moveTo(6.6, 12)
+        path.quadTo(6.6, 6.6, 12, 6.6)
+    elif key == "genres":
+        path.moveTo(3, 12)
+        path.cubicTo(6, 12, 6, 5, 9, 5)
+        path.cubicTo(12, 5, 12, 19, 15, 19)
+        path.cubicTo(18, 19, 18, 12, 21, 12)
+    elif key == "favorites":
+        path.moveTo(12, 20)
+        path.cubicTo(9, 17.5, 3.5, 14, 3.5, 9)
+        path.cubicTo(3.5, 4, 9, 3, 12, 7)
+        path.cubicTo(15, 3, 20.5, 4, 20.5, 9)
+        path.cubicTo(20.5, 14, 15, 17.5, 12, 20)
+        path.closeSubpath()
+    elif key in ("history", "search"):
+        if key == "history":
+            ellipse(3.5, 3.5, 17, 17)
+            line((12, 7.5), (12, 12), (16, 14))
+        else:
+            ellipse(3.5, 3.5, 12.5, 12.5)
+            line((14.5, 14.5), (20.5, 20.5))
+    elif key == "yearly":
+        path.moveTo(12, 3)
+        path.quadTo(13.5, 10, 21, 12)
+        path.quadTo(13.5, 14, 12, 21)
+        path.quadTo(10.5, 14, 3, 12)
+        path.quadTo(10.5, 10, 12, 3)
+        path.closeSubpath()
+    elif key in ("folder", "profile"):
+        path.addRoundedRect(QRectF(3.5, 6, 17, 13), 2, 2)
+        if key == "folder":
+            line((3.5, 9.5), (20.5, 9.5))
+        else:
+            line((8, 11), (16, 11))
+            line((8, 15), (13, 15))
+    elif key == "play":
+        line((8, 5), (19, 12), (8, 19))
+        path.closeSubpath()
+        painter.setBrush(QColor(color))
+    elif key == "pause":
+        line((9, 5.5), (9, 18.5))
+        line((15, 5.5), (15, 18.5))
+    elif key == "next":
+        line((9, 5.5), (15.5, 12), (9, 18.5))
+    elif key == "volume":
+        line((4, 9), (8, 9), (12, 5), (12, 19), (8, 15), (4, 15), (4, 9))
+        path.moveTo(15, 8)
+        path.quadTo(19, 12, 15, 16)
+        path.moveTo(18, 5)
+        path.quadTo(24, 12, 18, 19)
+    painter.drawPath(path)
+    painter.end()
+    return QIcon(paint)
+
+
+class LunarHero(QFrame):
+    """One bounded, interactive vector canvas. Only the hero is repainted."""
+
+    def __init__(self):
+        super().__init__()
+        self.setObjectName("LunarHero")
+        self.setFixedHeight(LAYOUT["hero_height"])
+        self._moon = QPixmap(str(MOON_PATH))
+        self._pulses = deque(maxlen=MOTION["impulse_limit"])
+        self._motion = "full"
+        self._epoch = time.monotonic()
+        self._timer = QTimer(self)
+        self._timer.setTimerType(Qt.TimerType.PreciseTimer)
+        self._timer.setInterval(MOTION["frame_ms"])
+        self._timer.timeout.connect(self._animate)
+
+    def set_motion(self, mode):
+        self._motion = mode
+        self._pulses.clear()
+        self.sync_timer()
+        self.update()
+
+    def sync_timer(self):
+        active = self.isVisible() and not self.window().isMinimized() and (
+            self._motion == "full" or bool(self._pulses)
+        )
+        if active and not self._timer.isActive():
+            self._timer.start()
+        elif not active:
+            self._timer.stop()
+
+    def _animate(self):
+        now = time.monotonic()
+        lifetime = MOTION["impulse_ms"] / 1000
+        while self._pulses and now - self._pulses[0][2] >= lifetime:
+            self._pulses.popleft()
+        self.sync_timer()
+        self.update()
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self.sync_timer()
+
+    def hideEvent(self, event):
+        self._timer.stop()
+        self._pulses.clear()
+        super().hideEvent(event)
+
+    def pulse(self, position):
+        if self._motion != "off":
+            self._pulses.append((position.x(), position.y(), time.monotonic()))
+            self.sync_timer()
+            self.update()
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.pulse(event.position())
+        super().mousePressEvent(event)
+
+    def paintEvent(self, event):
+        del event
+        w, h = self.width(), self.height()
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        shell = QPainterPath()
+        bounds = QRectF(0.5, 0.5, w - 1., h - 1.)
+        shell.addRoundedRect(bounds, RADIUS["hero"], RADIUS["hero"])
+        painter.fillPath(shell, QColor(BG_DEEP))
+        painter.save()
+        painter.setClipPath(shell)
+        self._paint_wave(painter, w, h, time.monotonic())
+        if not self._moon.isNull():
+            size = h * 1.04
+            painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_Screen)
+            painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+            painter.drawPixmap(QRectF(w * .77 - size / 2, h / 2 - size / 2, size, size),
+                               self._moon, QRectF(self._moon.rect()))
+        painter.restore()
+        painter.strokePath(shell, QPen(QColor(BORDER), 1))
+        painter.end()
+
+    def _paint_wave(self, painter, w, h, now):
+        phase = (now - self._epoch) * .32 if self._motion == "full" else 0
+        count = WAVE["lines"]
+        spread = .45 if self._motion == "reduced" else 1
+        lifetime = MOTION["impulse_ms"] / 1000
+        pulses = [(x, y, (now - start) / lifetime) for x, y, start in self._pulses]
+        steps = max(1, math.ceil(w / WAVE["sample_gap"]))
+        for strand in range(count):
+            layer = strand / (count - 1) - .5
+            path = QPainterPath()
+            for step in range(steps + 1):
+                u = step / steps
+                x = u * w
+                bend = .22 * math.sin(u * 7.4 + layer * 1.25 - phase * .15)
+                drift = .11 * math.sin(u * 10.6 - layer * 1.7 + phase * .36)
+                y = h * (.71 + bend + drift + layer * (.23 + .60 * u))
+                force = 0
+                for px, py, age in pulses:
+                    distance = math.hypot(x - px, y - py)
+                    offset = (distance - age * 225) / 30
+                    force += 22 * max(0, 1 - age) ** 2 * math.exp(-offset * offset / 4) * math.cos(offset)
+                y += spread * max(-30, min(30, force))
+                if step:
+                    path.lineTo(x, y)
+                else:
+                    path.moveTo(x, y)
+            ink = QColor(WAVE["ink"])
+            fade = QLinearGradient(0, 0, w, 0)
+            for at, alpha in ((0, 0), (.24, 11), (.49, 37), (.74, 112), (1, 21)):
+                ink.setAlpha(round(alpha * (1 - abs(layer) * .85)))
+                fade.setColorAt(at, ink)
+            pen = QPen()
+            pen.setBrush(QBrush(fade))
+            pen.setWidthF(WAVE["stroke"])
+            painter.strokePath(path, pen)
+        for x, y, age in pulses:
+            ring = QColor(WAVE["ink"])
+            ring.setAlpha(round(spread * 116 * max(0, 1 - age) ** 2))
+            painter.setPen(QPen(ring, 1))
+            painter.drawEllipse(QPointF(x, y), 4 + age * 68, 4 + age * 68)
+
+
+def label(text, name):
+    widget = QLabel(text)
+    widget.setObjectName(name)
+    return widget
+
+
+class LunarOverview(QWidget):
+    continue_requested = pyqtSignal()
+    library_requested = pyqtSignal()
+    playlists_requested = pyqtSignal()
+    recap_requested = pyqtSignal()
+    history_requested = pyqtSignal()
+    favorites_requested = pyqtSignal()
+    track_requested = pyqtSignal(str)
+
+    def __init__(self):
+        super().__init__()
+        self.setObjectName("LunarOverview")
+        self._has_track = False
+        self.hero = LunarHero()
+        root = QVBoxLayout(self)
+        root.setContentsMargins(SPACE["gutter"], 0, SPACE["gutter"], SPACE["large"])
+        root.setSpacing(SPACE["large"])
+        root.addWidget(self.hero)
+
+        hero = QHBoxLayout(self.hero)
+        inset = SPACE["hero_inset"]
+        hero.setContentsMargins(inset, SPACE["medium"], inset, SPACE["medium"])
+        copy = QVBoxLayout()
+        copy.setSpacing(SPACE["small"])
+        copy.addStretch()
+        copy.addWidget(label("ЛОКАЛЬНАЯ МЕДИАТЕКА", "LunarEyebrow"))
+        self.title = label("Music Local", "LunarTitle")
+        copy.addWidget(self.title)
+        self.current = ElidedLabel(color=MUTED)
+        self.current.setObjectName("LunarCaption")
+        copy.addWidget(self.current)
+        copy.addSpacing(SPACE["small"])
+        self.resume = QPushButton()
+        self.resume.setObjectName("LunarPrimary")
+        self.resume.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.resume.setIconSize(QSize(18, 18))
+        self.resume.clicked.connect(self._resume_or_browse)
+        copy.addWidget(self.resume, alignment=Qt.AlignmentFlag.AlignLeft)
+        copy.addStretch()
+        hero.addLayout(copy, 5)
+        hero.addStretch(4)
+
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(SPACE["large"])
+        grid.setVerticalSpacing(SPACE["small"])
+        grid.setColumnStretch(0, 5)
+        grid.setColumnStretch(1, 3)
+        root.addLayout(grid, 1)
+        recent_heading = QHBoxLayout()
+        recent_heading.addWidget(label("Недавно прослушано", "LunarSection"))
+        recent_heading.addStretch()
+        all_history = self._button("Вся история", "next", self.history_requested, "LunarLink")
+        recent_heading.addWidget(all_history)
+        grid.addLayout(recent_heading, 0, 0)
+        grid.addWidget(label("Моя медиатека", "LunarSection"), 0, 1)
+        recent_box = QFrame()
+        recent_box.setObjectName("LunarPanel")
+        recent_layout = QVBoxLayout(recent_box)
+        recent_layout.setContentsMargins(SPACE["small"], SPACE["small"], SPACE["small"], SPACE["small"])
+        self.recent = QListWidget()
+        self.recent.setObjectName("LunarRecent")
+        self.recent.setUniformItemSizes(True)
+        self.recent.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.recent.setIconSize(QSize(24, 24))
+        self.recent.itemActivated.connect(lambda item: self.track_requested.emit(item.data(ITEM_DATA)))
+        self.empty = label("", "LunarCaption")
+        self.empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.empty.setWordWrap(True)
+        recent_layout.addWidget(self.empty, 1)
+        recent_layout.addWidget(self.recent, 1)
+        grid.addWidget(recent_box, 1, 0)
+
+        actions = QVBoxLayout()
+        actions.setSpacing(SPACE["small"])
+        for title, key, signal in (
+            ("Избранное", "favorites", self.favorites_requested),
+            ("Плейлисты", "playlist", self.playlists_requested),
+            ("Итоги года", "yearly", self.recap_requested),
+        ):
+            actions.addWidget(self._button(title, key, signal, "LunarShortcut"))
+        actions.addStretch()
+        grid.addLayout(actions, 1, 1)
+        self.set_track(None)
+        self.set_recent([])
+
+    @staticmethod
+    def _button(title, key, signal, style):
+        button = QPushButton(icon(key), title)
+        button.setObjectName(style)
+        button.setCursor(Qt.CursorShape.PointingHandCursor)
+        button.setIconSize(QSize(22, 22))
+        button.clicked.connect(signal.emit)
+        return button
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        compact = self.width() < LAYOUT["compact_width"]
+        self.hero.setFixedHeight(LAYOUT["hero_compact_height" if compact else "hero_height"])
+        self.title.setStyleSheet(f"font-size: {TYPE['display_compact' if compact else 'display']}px")
+
+    def _resume_or_browse(self):
+        if self._has_track:
+            self.continue_requested.emit()
+        else:
+            self.library_requested.emit()
+
+    def set_track(self, track):
+        self._has_track = bool(track)
+        if track:
+            artist = track.get("track_artist") or track.get("artist")
+            self.current.setText(" · ".join(filter(None, (track["track_name"], artist))))
+        else:
+            self.current.setText("Твоя музыка. Твоя орбита.")
+        self.set_playing(False)
+
+    def set_playing(self, playing):
+        title, glyph = ("Пауза", "pause") if playing else ("Продолжить", "play")
+        if not self._has_track:
+            title, glyph = "Открыть медиатеку", "next"
+        if self.resume.text() != title:
+            self.resume.setText(title)
+            self.resume.setIcon(icon(glyph, BG_DEEP))
+
+    def set_recent(self, rows, error=False):
+        self.recent.clear()
+        for row in rows:
+            item = QListWidgetItem(icon("albums"), f'{row["title"]}  ·  {row["artist"]}')
+            item.setData(ITEM_DATA, row["file_path"])
+            item.setToolTip(item.text())
+            self.recent.addItem(item)
+        self.empty.setText(
+            "Не удалось загрузить историю." if error else "Здесь появятся треки после прослушивания."
+        )
+        self.empty.setVisible(not rows)
+        self.recent.setVisible(bool(rows))
+
+
+def stylesheet():
+    return f"""
+        #LunarSidebar {{ background: {BG_DEEP}; border-right: 1px solid {BORDER}; }}
+        #LunarSidebar #SideButton {{
+            border: 1px solid transparent; border-radius: {RADIUS["control"]}px;
+            padding-left: 12px; color: {MUTED}; font-weight: 500;
+        }}
+        #LunarSidebar #SideButton:hover {{ background: {SURFACE_HOVER}; color: {TEXT}; }}
+        #LunarSidebar #SideButton:checked {{ background: {SURFACE}; color: {TEXT}; }}
+        #LunarSidebar #SideButton:pressed {{ background: {SURFACE_ACTIVE}; }}
+        #LunarSidebar #SideButton:focus {{ border-color: {ACCENT}; }}
+        #LunarSidebar #SidebarCaption, #LunarSidebar #SidebarStatus {{ color: {DIM}; }}
+        #LunarMarker {{ background: {ACCENT}; border-radius: 2px; }}
+        #LunarSearchHeader {{ background: {BG}; }}
+        #LunarSearchHeader #SearchField {{
+            background: {SURFACE}; border: 1px solid {BORDER};
+            border-radius: {RADIUS["control"]}px; font-size: {TYPE["body"]}px; padding: 0 12px;
+        }}
+        #LunarSearchHeader #SearchField:hover {{ background: {SURFACE_HOVER}; }}
+        #LunarSearchHeader #SearchField:focus {{ border-color: {ACCENT}; }}
+        #LunarOverview {{ background: {BG}; }}
+        #LunarEyebrow {{
+            color: {ACCENT}; font-size: 11px; font-weight: 700; letter-spacing: 2px;
+        }}
+        #LunarTitle {{ font-weight: 750; color: {TEXT}; }}
+        #LunarCaption {{ color: {MUTED}; font-size: {TYPE["body"]}px; }}
+        #LunarSection {{ color: {TEXT}; font-size: {TYPE["section"]}px; font-weight: 650; }}
+        #LunarPanel {{ background: {SURFACE}; border: 1px solid {BORDER}; border-radius: {RADIUS["card"]}px; }}
+        #LunarPrimary, #LunarShortcut, #LunarLink {{
+            border: 1px solid transparent; border-radius: {RADIUS["control"]}px;
+            font-size: {TYPE["body"]}px; font-weight: 650;
+        }}
+        #LunarPrimary {{ background: {ACCENT}; color: {BG_DEEP}; padding: 10px 18px; }}
+        #LunarPrimary:hover {{ background: {ACCENT_HOVER}; }}
+        #LunarPrimary:pressed {{ background: {ACCENT_PRESSED}; }}
+        #LunarPrimary:focus {{ border-color: {TEXT}; }}
+        #LunarShortcut {{
+            background: {SURFACE}; border-color: {BORDER}; color: {TEXT}; text-align: left;
+            padding: 0 16px; min-height: {LAYOUT["row_height"]}px;
+        }}
+        #LunarLink {{ color: {MUTED}; padding: 4px 8px; }}
+        #LunarShortcut:hover, #LunarLink:hover {{ background: {SURFACE_HOVER}; color: {TEXT}; }}
+        #LunarShortcut:pressed, #LunarLink:pressed {{ background: {SURFACE_ACTIVE}; }}
+        #LunarShortcut:focus, #LunarLink:focus {{ border-color: {ACCENT}; }}
+        #LunarRecent {{
+            background: transparent; outline: 0; border: 1px solid transparent;
+            border-radius: {RADIUS["control"]}px; font-size: {TYPE["body"]}px;
+        }}
+        #LunarRecent:focus {{ border-color: {ACCENT}; }}
+        #LunarRecent::item {{ min-height: {LAYOUT["row_height"] - 8}px; padding-left: 8px; border-radius: 6px; }}
+        #LunarRecent::item:hover {{ background: {SURFACE_HOVER}; }}
+        #LunarRecent::item:selected {{ background: {SURFACE_ACTIVE}; color: {TEXT}; }}
+        #LunarPlayer {{
+            background: {BG_DEEP}; border: 0; border-top: 1px solid {BORDER}; border-radius: 0;
+        }}
+        #LunarPlayer #PlayerFavoriteButton:checked, #LunarPlayer #ShuffleButton:checked,
+        #LunarPlayer #RepeatButton[repeatActive="true"] {{
+            background: {SURFACE_ACTIVE}; border: 1px solid {BORDER}; border-radius: {RADIUS["control"]}px;
+        }}
+        #LunarPlayer #VolumeSlider {{ background: transparent; border: 1px solid transparent; border-radius: 6px; }}
+        #LunarPlayer #VolumeSlider:focus {{ border-color: {ACCENT}; }}
+        #LunarPlayer #VolumeSlider::sub-page:horizontal {{ background: {MUTED}; }}
+        #LunarStatus {{ background: {BG_DEEP}; color: {DIM}; padding: 1px 14px; font-size: {TYPE["caption"]}px; }}
+    """

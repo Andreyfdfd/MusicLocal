@@ -24,5 +24,13 @@
     "album_card_height": 314,
     "album_cover_size": 210,
     "track_row_height": 72
+  },
+  "lunar_flow": {
+    "spacing": { "small": 8, "medium": 16, "large": 24, "gutter": 32, "hero_inset": 40 },
+    "radius": { "control": 10, "card": 16, "hero": 22 },
+    "type": { "family": "Segoe UI", "display": 60, "display_compact": 46, "section": 22, "body": 14, "caption": 12 },
+    "layout": { "sidebar_width": 194, "hero_height": 286, "hero_compact_height": 230, "compact_width": 1030, "row_height": 48, "header_height": 66 },
+    "motion": { "frame_ms": 16, "control_ms": 150, "navigation_ms": 200, "page_ms": 230, "impulse_ms": 880, "impulse_limit": 3 },
+    "wave": { "ink": "#ad831d", "lines": 19, "stroke": 0.85, "sample_gap": 9 }
   }
 }
