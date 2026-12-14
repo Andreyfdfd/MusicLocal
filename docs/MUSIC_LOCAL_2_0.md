@@ -14,7 +14,7 @@
 В текущем клоне зависимости уже установлены в `.venv`. Для новой копии сначала следует создать окружение командой `python -m venv .venv` и установить `requirements.txt`. Исходникам нужен установленный VLC x64.
 
 ```powershell
-Set-Location 'C:\Users\Andrey\Desktop\LocalMusic\music-local-2.0'
+# Выполняй команды из корня репозитория Music Local.
 $env:LOCALMUSIC_PROFILE_DIR = Join-Path $PWD '.venv\profile-preview'
 .\.venv\Scripts\python.exe .\main.py
 ```
