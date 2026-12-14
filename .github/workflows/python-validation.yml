@@ -41,7 +41,6 @@ jobs:
     runs-on: windows-latest
     env:
       QT_QPA_PLATFORM: offscreen
-      LOCALMUSIC_PROFILE_DIR: ${{ runner.temp }}/music-local-tests
     strategy:
       fail-fast: false
       matrix:
@@ -59,6 +58,10 @@ jobs:
 
       - name: Install dependencies
         run: python -m pip install -r requirements.txt
+
+      - name: Isolate the test profile
+        shell: pwsh
+        run: '"LOCALMUSIC_PROFILE_DIR=$env:RUNNER_TEMP\music-local-tests" >> $env:GITHUB_ENV'
 
       - name: Compile application and artwork diagnostic script
         run: python -m compileall -q main.py musiclocal scripts/diagnose-artwork.py

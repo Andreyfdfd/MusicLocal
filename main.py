@@ -5418,6 +5418,8 @@ class MainWindow(QMainWindow):
                 "x": geometry.x(), "y": geometry.y(), "w": geometry.width(), "h": geometry.height(),
             }
         try:
+            if self.queue and not QUEUE_PATH.is_file():
+                playback_queue.save_queue(QUEUE_PATH, self.music_folder, self.queue)
             save_settings(self.settings)
         except OSError as exc:
             print(f"Не удалось сохранить настройки: {exc}", file=sys.stderr)

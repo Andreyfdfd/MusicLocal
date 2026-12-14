@@ -14,6 +14,22 @@ class MusicLocalWindowTests(unittest.TestCase):
     def setUpClass(cls):
         cls.app = QApplication.instance() or QApplication([])
 
+    def test_closing_saves_the_first_queue_snapshot(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            with patch.multiple(
+                main, DB_PATH=root / "library.db", SETTINGS_PATH=root / "settings.json",
+                QUEUE_PATH=root / "queue.json", ICON_PATH=root / "icon.ico", COVER_CACHE_DIR=root,
+            ), patch.object(main.MainWindow, "_post_start"):
+                window = main.MainWindow()
+                window.music_folder = root
+                window.queue = [
+                    {"relative_path": "second.wav", "media_id": "b"},
+                    {"relative_path": "first.wav", "media_id": "a"},
+                ]
+                window.close()
+                self.assertEqual(main.playback_queue.restore_queue(main.QUEUE_PATH, root, window.queue), window.queue)
+
     def test_opens_library_views_and_restores_playlist_paused(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
