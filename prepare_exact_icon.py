@@ -1,10 +1,10 @@
+from io import BytesIO
 from pathlib import Path
 from PIL import Image, ImageOps
 import base64, hashlib
 
 ROOT = Path(__file__).resolve().parent
 ENCODED_SOURCE = ROOT / "assets" / "local_music_moon.png.b64"
-SOURCE = ROOT / "image.png"
 ASSET_SOURCE = ROOT / "assets" / "local_music_moon.png"
 ICO = ROOT / "local_music.ico"
 SHORTCUT_ICO = ROOT / "local_music_moon.ico"
@@ -14,11 +14,10 @@ data = base64.b64decode(ENCODED_SOURCE.read_text(encoding="ascii").strip())
 sha = hashlib.sha256(data).hexdigest()
 if sha != EXPECTED_SHA256:
     raise SystemExit(f"Source PNG SHA256 mismatch: {sha}")
-SOURCE.write_bytes(data)
 ASSET_SOURCE.parent.mkdir(parents=True, exist_ok=True)
 ASSET_SOURCE.write_bytes(data)
 
-source = Image.open(SOURCE).convert("RGBA")
+source = Image.open(BytesIO(data)).convert("RGBA")
 if source.size != (347, 330):
     raise SystemExit(f"Unexpected image dimensions: {source.size}")
 icon_sizes = (16, 24, 32, 48, 64, 128, 256)

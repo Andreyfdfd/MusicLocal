@@ -17,6 +17,7 @@ on:
       - feature/final-polish-stability
       - feature/interface-interactions
       - feature/yearly-recap
+      - feature/music-local-2.0
   pull_request:
     branches:
       - main
@@ -31,6 +32,8 @@ on:
       - feature/visual-foundation-audit
       - feature/interface-interactions
       - feature/final-polish-stability
+      - feature/yearly-recap
+      - feature/music-local-2.0
 
 jobs:
   validate:
@@ -54,7 +57,7 @@ jobs:
         run: python -m pip install -r requirements.txt
 
       - name: Compile application and artwork diagnostic script
-        run: python -m py_compile main.py scripts/diagnose-artwork.py
+        run: python -m compileall -q main.py musiclocal scripts/diagnose-artwork.py
 
       - name: Run regression tests
         run: python -m unittest discover -s tests -v
@@ -108,7 +111,7 @@ jobs:
           }
           Write-Host 'Updater and Preview-cleanup syntax validated.' -ForegroundColor Green
 
-      - name: Generate app icon from repository image.png
+      - name: Generate app icon from the shared moon asset
         run: python prepare_exact_icon.py
 
       - name: Install PyInstaller

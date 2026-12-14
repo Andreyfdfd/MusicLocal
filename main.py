@@ -51,17 +51,19 @@ from typing import Optional
 from functools import partial
 from itertools import chain
 
-from musiclocal import database, library, listening, playback_queue, playlists, transfer
+from musiclocal import database, library, listening, playback_queue, playlists, scanning, transfer
 from musiclocal import settings as profile_settings
-from musiclocal.audio import VLCInitTask, vlc
+from musiclocal.audio import VLCInitTask, VlcAudioEngine
+from musiclocal.contracts import AudioEngine, PlaybackState
 from musiclocal.collection_views import BrowsePage, OverviewPage, PlaylistsPage, ProfileTask
 from musiclocal.design import (
-    ACCENT, ACCENT_HOVER, ACCENT_PRESSED, ALBUM_BATCH, ALBUM_CARD_HEIGHT,
+    ACCENT, ACCENT_HOVER, ACCENT_PRESSED, ALBUM_CARD_HEIGHT,
     ALBUM_CARD_WIDTH, ALBUM_COVER_SIZE, BG, BG_DEEP, BORDER, BOTTOM_PLAYER_HEIGHT,
     DANGER, DIM, MUTED, SIDEBAR_WIDTH, SUCCESS, SURFACE, SURFACE_ACTIVE,
-    SURFACE_HOVER, SURFACE_SOFT, TEXT, TRACK_BATCH, TRACK_ROW_HEIGHT,
+    SURFACE_HOVER, SURFACE_SOFT, TEXT, TRACK_ROW_HEIGHT,
 )
-from musiclocal.identity import MEDIA_PREFIX, file_media_id
+from musiclocal.identity import MEDIA_PREFIX
+from musiclocal.media_paths import AUDIO_EXTENSIONS, resolve_track_path
 from musiclocal.formatting import format_bytes, format_listening_ms, format_ms, safe_text
 from musiclocal.settings import configured_music_folder
 from musiclocal.stylesheet import apply_stylesheet
@@ -92,10 +94,9 @@ COVER_CACHE_DIR = APP_DIR / "covers"
 COVER_CACHE_DIR.mkdir(parents=True, exist_ok=True)
 ICON_PATH = APP_DIR / "local_music.ico"
 
-AUDIO_EXTENSIONS = {
-    ".mp3", ".m4a", ".flac", ".wav", ".ogg", ".opus",
-    ".wma", ".aac", ".ape", ".aif", ".aiff", ".alac",
-}
+TRACK_BATCH = 90
+ALBUM_BATCH = 30
+
 COVER_FILENAMES = (
     "cover.jpg", "cover.jpeg", "cover.png", "cover.webp",
     "folder.jpg", "folder.jpeg", "folder.png", "folder.webp",
@@ -259,10 +260,6 @@ def db_connect() -> sqlite3.Connection:
 
 def ensure_database_schema() -> None:
     database.ensure_database_schema(DB_PATH)
-
-
-def migrate_relative_paths(music_folder: Path) -> None:
-    database.migrate_relative_paths(DB_PATH, music_folder)
 
 
 def load_settings() -> dict:
@@ -488,24 +485,6 @@ from PIL import Image, ImageOps
 # ============================================================================
 # БАЗА ДАННЫХ
 # ============================================================================
-
-
-def resolve_track_path(track: dict, music_folder: Path) -> str:
-    relative = track.get("relative_path")
-    if relative:
-        try:
-            return str((music_folder / Path(relative)).resolve())
-        except (OSError, ValueError):
-            pass
-    path = str(track.get("file_path") or "")
-    return path
-
-
-def relative_path_for(path: Path, music_folder: Path) -> str:
-    try:
-        return path.resolve().relative_to(music_folder.resolve()).as_posix()
-    except (OSError, ValueError):
-        return path.name
 
 
 # ============================================================================
@@ -1110,418 +1089,13 @@ class AsyncCover(QLabel):
 # ============================================================================
 
 
-class ScanSignals(QObject):
-    progress = pyqtSignal(int, int, str)
-    finished = pyqtSignal(int, int)
-    error = pyqtSignal(str)
-
-
-class ScanTask(QRunnable):
-    """Фоновая инкрементальная индексация: неизменившиеся треки не читаются повторно."""
-
+class ScanTask(scanning.ScanTask):
     def __init__(self, folder: Path):
-        super().__init__()
-        self.folder = folder.resolve()
-        self.signals = ScanSignals()
-        self.setAutoDelete(True)
-
-    @staticmethod
-    def _path_key(path) -> str:
-        return os.path.normcase(os.path.abspath(os.fspath(path)))
-
-    @staticmethod
-    def _is_inside_root(file_path: str, root: Path) -> bool:
-        try:
-            Path(file_path).resolve().relative_to(root.resolve())
-            return True
-        except (OSError, ValueError, RuntimeError):
-            return False
-
-    @staticmethod
-    def parse_media(path: Path) -> dict:
-        result = {
-            # Album artist determines album grouping; track artist remains per-track.
-            "artist": "Разные исполнители",
-            "track_artist": "Неизвестный исполнитель",
-            "album": path.parent.name or "Синглы",
-            "title": path.stem,
-            "genre": "Разное",
-            "year": None,
-            "duration_ms": 0,
-            "file_size": 0,
-            "mtime": 0.0,
-            "_audio": None,
-        }
-
-        try:
-            stat = path.stat()
-            result["file_size"] = int(stat.st_size)
-            result["mtime"] = float(stat.st_mtime)
-        except OSError:
-            pass
-
-        try:
-            ext = path.suffix.lower()
-            audio = None
-
-            if ext == ".mp3":
-                audio = MP3(str(path))
-                result["duration_ms"] = max(
-                    0,
-                    int(float(getattr(audio.info, "length", 0) or 0) * 1000),
-                )
-                tags = audio.tags
-                if tags:
-                    if tags.get("TPE1") and tags["TPE1"].text:
-                        result["track_artist"] = str(tags["TPE1"].text[0]).strip()
-                    if tags.get("TPE2") and tags["TPE2"].text:
-                        result["artist"] = str(tags["TPE2"].text[0]).strip()
-                    if tags.get("TALB") and tags["TALB"].text:
-                        result["album"] = str(tags["TALB"].text[0]).strip()
-                    if tags.get("TIT2") and tags["TIT2"].text:
-                        result["title"] = str(tags["TIT2"].text[0]).strip()
-                    if tags.get("TCON") and tags["TCON"].text:
-                        result["genre"] = str(tags["TCON"].text[0]).strip()
-                    if tags.get("TDRC") and tags["TDRC"].text:
-                        raw = str(tags["TDRC"].text[0]).strip()
-                        if raw[:4].isdigit():
-                            result["year"] = int(raw[:4])
-
-            elif ext == ".m4a":
-                audio = MP4(str(path))
-                result["duration_ms"] = max(
-                    0,
-                    int(float(getattr(audio.info, "length", 0) or 0) * 1000),
-                )
-                tags = audio.tags
-                if tags:
-                    if tags.get("\xa9ART"):
-                        result["track_artist"] = str(tags["\xa9ART"][0]).strip()
-                    if tags.get("aART"):
-                        result["artist"] = str(tags["aART"][0]).strip()
-                    if tags.get("\xa9alb"):
-                        result["album"] = str(tags["\xa9alb"][0]).strip()
-                    if tags.get("\xa9nam"):
-                        result["title"] = str(tags["\xa9nam"][0]).strip()
-                    if tags.get("\xa9gen"):
-                        result["genre"] = str(tags["\xa9gen"][0]).strip()
-                    if tags.get("\xa9day"):
-                        raw = str(tags["\xa9day"][0]).strip()
-                        if raw[:4].isdigit():
-                            result["year"] = int(raw[:4])
-
-            else:
-                # Mutagen's easy tags cover FLAC, WAV, Ogg/Vorbis, Opus, WMA,
-                # APE and other supported formats without format-specific code.
-                audio = MutagenFile(str(path), easy=True)
-                if audio is not None:
-                    result["duration_ms"] = max(
-                        0,
-                        int(float(getattr(audio.info, "length", 0) or 0) * 1000),
-                    )
-                    tags = getattr(audio, "tags", None) or {}
-                    for tag_name, result_name in (
-                        ("artist", "track_artist"),
-                        ("albumartist", "artist"),
-                        ("album_artist", "artist"),
-                        ("album artist", "artist"),
-                        ("album", "album"),
-                        ("title", "title"),
-                        ("genre", "genre"),
-                    ):
-                        values = tags.get(tag_name) if hasattr(tags, "get") else None
-                        if values:
-                            value = values[0] if isinstance(values, (list, tuple)) else values
-                            text_value = str(value).strip()
-                            if text_value:
-                                if result_name == "artist" and result["artist"] != "Разные исполнители":
-                                    continue
-                                result[result_name] = text_value
-                    dates = tags.get("date") if hasattr(tags, "get") else None
-                    if dates:
-                        raw = dates[0] if isinstance(dates, (list, tuple)) else dates
-                        raw = str(raw).strip()
-                        if raw[:4].isdigit():
-                            result["year"] = int(raw[:4])
-
-            # If no Album Artist tag exists, use the track artist.
-            if result["track_artist"] == "Неизвестный исполнитель":
-                result["track_artist"] = result["artist"]
-            if result["artist"] == "Разные исполнители" and result["track_artist"] != "Неизвестный исполнитель":
-                result["artist"] = result["track_artist"]
-            result["_audio"] = audio
-        except Exception:
-            # Битые/неподдерживаемые теги не должны ронять всё сканирование.
-            result["_audio"] = None
-
-        result["artist"] = safe_text(result["artist"], "Разные исполнители")
-        result["album"] = safe_text(result["album"], "Синглы")
-        result["title"] = safe_text(result["title"], path.stem)
-        result["genre"] = safe_text(result["genre"], "Разное")
-        return result
-
-    def run(self) -> None:
-        conn = None
-        try:
-            if not self.folder.is_dir():
-                raise FileNotFoundError(f"Музыкальная папка недоступна: {self.folder}")
-
-            ensure_database_schema()
-            # Legacy relative-path migration is done on this worker, never in
-            # the UI thread where a large SQLite index could delay first paint.
-            migrate_relative_paths(self.folder)
-
-            # Сначала перечисляем лёгкие пути файлов. Ошибка обхода отменяет
-            # сканирование до любых изменений БД, чтобы не потерять индекс.
-            walk_errors = []
-            files = []
-            for root, _dirs, names in os.walk(self.folder, onerror=walk_errors.append):
-                for name in names:
-                    path = Path(root) / name
-                    if path.suffix.lower() in AUDIO_EXTENSIONS:
-                        files.append(path)
-
-            if walk_errors:
-                first_error = walk_errors[0]
-                raise OSError(
-                    f"Не удалось полностью прочитать музыкальную папку: {first_error}"
-                )
-
-            files.sort(key=lambda item: str(item).casefold())
-            total = len(files)
-
-            conn = db_connect()
-            existing_rows = conn.execute(
-                "SELECT file_path, file_size, mtime, track_artist, media_id FROM tracks"
-            ).fetchall()
-
-            # Если в БД уже есть треки из другой папки, это смена библиотеки:
-            # перестраиваем её в транзакции, сохраняя старый индекс до commit.
-            same_library = (
-                not existing_rows
-                or all(
-                    self._is_inside_root(str(row[0] or ""), self.folder)
-                    for row in existing_rows
-                )
-            )
-
-            existing_by_path = {}
-            if same_library:
-                for file_path, file_size, mtime, track_artist, media_id in existing_rows:
-                    if not file_path:
-                        continue
-                    existing_by_path[self._path_key(file_path)] = {
-                        "file_path": str(file_path),
-                        "file_size": int(file_size or 0),
-                        "mtime": float(mtime or 0),
-                        "track_artist": track_artist,
-                        "media_id": media_id,
-                    }
-
-            conn.execute("BEGIN")
-            # Archive favorites before the scanner removes or reassigns index rows.
-            library.archive_favorites(conn)
-            if not same_library:
-                conn.execute("DELETE FROM tracks")
-                conn.execute("DELETE FROM albums")
-                existing_by_path = {}
-
-            current_path_keys = set()
-            album_cache = {}
-            album_cover_cache = {}
-            folder_cover_cache = {}
-            successes = 0
-            failed = 0
-
-            for index, path in enumerate(files, start=1):
-                try:
-                    resolved_path = path.resolve()
-                except (OSError, RuntimeError):
-                    failed += 1
-                    continue
-
-                path_key = self._path_key(resolved_path)
-                current_path_keys.add(path_key)
-
-                try:
-                    stat = path.stat()
-                except OSError:
-                    # Оставляем старую запись нетронутой, если файл временно
-                    # недоступен: её нельзя считать удалённой.
-                    failed += 1
-                    continue
-
-                previous = existing_by_path.get(path_key)
-                unchanged = (
-                    previous is not None
-                    and previous["file_size"] == int(stat.st_size)
-                    and abs(previous["mtime"] - float(stat.st_mtime)) < 0.001
-                    # NULL marks an old index that needs regrouping by Album Artist.
-                    and previous.get("track_artist") is not None
-                )
-
-                media_id = previous["media_id"] if unchanged else None
-                if not media_id:
-                    try:
-                        media_id = file_media_id(path, stat.st_size)
-                    except OSError:
-                        failed += 1
-                        continue
-
-                if unchanged:
-                    if not previous["media_id"]:
-                        conn.execute(
-                            "UPDATE tracks SET media_id=? WHERE file_path=?",
-                            (media_id, previous["file_path"]),
-                        )
-                    successes += 1
-                    if index == 1 or index % 40 == 0 or index == total:
-                        self.signals.progress.emit(index, total, path.stem)
-                    continue
-
-                meta = self.parse_media(path)
-                album_key = (meta["artist"], meta["album"])
-
-                if album_key not in album_cache:
-                    row = conn.execute(
-                        "SELECT id, year, cover_path FROM albums "
-                        "WHERE artist=? AND album_name=?",
-                        album_key,
-                    ).fetchone()
-
-                    if row:
-                        album_id = int(row[0])
-                        old_year = row[1]
-                        old_cover_path = str(row[2]) if row[2] else None
-                        if old_cover_path and not is_valid_cover_file(old_cover_path):
-                            conn.execute(
-                                "UPDATE albums SET cover_path=NULL WHERE id=?",
-                                (album_id,),
-                            )
-                            old_cover_path = None
-                        if old_year is None and meta["year"]:
-                            conn.execute(
-                                "UPDATE albums SET year=? WHERE id=?",
-                                (meta["year"], album_id),
-                            )
-                    else:
-                        conn.execute(
-                            "INSERT OR IGNORE INTO albums "
-                            "(artist, album_name, year, cover_path) VALUES (?, ?, ?, NULL)",
-                            (meta["artist"], meta["album"], meta["year"]),
-                        )
-                        row = conn.execute(
-                            "SELECT id, year, cover_path FROM albums "
-                            "WHERE artist=? AND album_name=?",
-                            album_key,
-                        ).fetchone()
-                        if not row:
-                            failed += 1
-                            continue
-                        album_id = int(row[0])
-                        old_cover_path = str(row[2]) if row[2] else None
-
-                    album_cache[album_key] = album_id
-                    album_cover_cache[album_key] = old_cover_path
-
-                album_id = album_cache[album_key]
-
-                # Читаем обложку только если у альбома ещё нет действующего файла.
-                # При наличии готовой обложки не копируем APIC/COVR с каждого трека.
-                if not album_cover_cache.get(album_key):
-                    folder_key = self._path_key(path.parent)
-                    if folder_key not in folder_cover_cache:
-                        folder_bytes = find_folder_cover_bytes(path.parent)
-                        folder_cover_cache[folder_key] = (
-                            save_cover_bytes(folder_bytes) if folder_bytes else None
-                        )
-
-                    cover_path = folder_cover_cache.get(folder_key)
-                    if not cover_path:
-                        # The generic easy-tag view may hide format-specific picture
-                        # structures; reopen only when a cover is actually needed.
-                        audio_for_cover = (
-                            meta.get("_audio")
-                            if path.suffix.lower() in {".mp3", ".m4a"}
-                            else None
-                        )
-                        cover_bytes = extract_embedded_cover(
-                            str(path), audio_for_cover
-                        )
-                        if cover_bytes:
-                            cover_path = save_cover_bytes(cover_bytes)
-
-                    if cover_path:
-                        album_cover_cache[album_key] = cover_path
-                        conn.execute(
-                            "UPDATE albums SET cover_path=? WHERE id=?",
-                            (cover_path, album_id),
-                        )
-
-                conn.execute(
-                    """
-                    INSERT INTO tracks
-                    (album_id, track_name, genre, file_path, relative_path,
-                     duration_ms, file_size, mtime, favorite, track_artist, media_id)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
-                    ON CONFLICT(file_path) DO UPDATE SET
-                        album_id=excluded.album_id,
-                        track_name=excluded.track_name,
-                        genre=excluded.genre,
-                        relative_path=excluded.relative_path,
-                        duration_ms=excluded.duration_ms,
-                        file_size=excluded.file_size,
-                        mtime=excluded.mtime,
-                        track_artist=excluded.track_artist,
-                        media_id=excluded.media_id
-                    """,
-                    (
-                        album_id,
-                        meta["title"],
-                        meta["genre"],
-                        str(resolved_path),
-                        relative_path_for(path, self.folder),
-                        meta["duration_ms"],
-                        int(stat.st_size),
-                        float(stat.st_mtime),
-                        meta.get("track_artist") or meta.get("artist") or "Неизвестный исполнитель",
-                        media_id,
-                    ),
-                )
-
-                successes += 1
-                if index == 1 or index % 40 == 0 or index == total:
-                    self.signals.progress.emit(index, total, meta["title"])
-
-            # Удаляем только действительно исчезнувшие записи текущей папки.
-            # При другой папке это уже была транзакционная полная перестройка.
-            if same_library:
-                for key, old_row in existing_by_path.items():
-                    if key not in current_path_keys:
-                        conn.execute(
-                            "DELETE FROM tracks WHERE file_path=?",
-                            (old_row["file_path"],),
-                        )
-
-            conn.execute(
-                "DELETE FROM albums WHERE NOT EXISTS "
-                "(SELECT 1 FROM tracks WHERE tracks.album_id=albums.id)"
-            )
-            library.restore_favorites(conn)
-            library.link_listening_history(conn)
-            conn.commit()
-            self.signals.finished.emit(successes, failed)
-
-        except Exception as exc:
-            try:
-                if conn:
-                    conn.rollback()
-            except Exception:
-                pass
-            self.signals.error.emit(str(exc))
-        finally:
-            if conn:
-                conn.close()
+        super().__init__(
+            folder, DB_PATH, is_valid_cover_file=is_valid_cover_file,
+            find_folder_cover_bytes=find_folder_cover_bytes,
+            extract_embedded_cover=extract_embedded_cover, save_cover_bytes=save_cover_bytes,
+        )
 
 
 class CoverRepairSignals(QObject):
@@ -3907,7 +3481,7 @@ class MainWindow(QMainWindow):
         # opening the library does not pay the native engine startup cost.
         ensure_database_schema()
         self.vlc_instance = None
-        self.player = None
+        self.player: AudioEngine | None = None
         self._vlc_init_task = None
         self._vlc_init_pending = False
         self._vlc_init_completed = False
@@ -4165,6 +3739,9 @@ class MainWindow(QMainWindow):
         self.choose_music_folder(initial=True)
 
     def choose_music_folder(self, initial: bool = False) -> None:
+        if self.scan_running:
+            self.statusBar().showMessage("Дождись завершения текущего сканирования.", 5000)
+            return
         start = str(
             self.music_folder
             if self._music_folder_configured
@@ -4539,8 +4116,8 @@ class MainWindow(QMainWindow):
         self.sidebar.set_active(self.sidebar.btn_artists)
         try:
             self.artists_page.load([
-                (name, f"Треков {count}", name)
-                for name, count in library.fetch_artists(db_connect)
+                (artist["name"], f"Треков {artist['track_count']}", artist["name"])
+                for artist in library.fetch_artists(db_connect)
             ])
         except sqlite3.Error:
             self.artists_page.load([], error=True)
@@ -4996,12 +4573,14 @@ class MainWindow(QMainWindow):
             return True
         if self._vlc_init_completed and self.vlc_instance is not None:
             try:
-                self.player = self.vlc_instance.media_player_new()
-                if self.player is None:
-                    raise RuntimeError("libVLC failed to create media player")
-                self.player.audio_set_volume(int(self.player_bar.volume_slider.value()))
+                self.player = VlcAudioEngine(self.vlc_instance, self._log_playback_timing)
+                self.player.set_volume(int(self.player_bar.volume_slider.value()))
                 return True
             except Exception as exc:
+                if self.player is not None:
+                    self.player.release()
+                    self.player = None
+                self.vlc_instance.release()
                 self.vlc_instance = None
                 self._vlc_init_completed = False
                 QMessageBox.warning(self, "Не удалось запустить аудиодвижок", str(exc))
@@ -5097,20 +4676,13 @@ class MainWindow(QMainWindow):
             stage = time.perf_counter()
             self.player.stop()
             self._log_playback_timing("player_stop", (time.perf_counter() - stage) * 1000)
+            self.player.load(path)
             stage = time.perf_counter()
-            media = self.vlc_instance.media_new(path)
-            self._log_playback_timing("media_new", (time.perf_counter() - stage) * 1000)
-            stage = time.perf_counter()
-            self.player.set_media(media)
-            self._log_playback_timing("set_media", (time.perf_counter() - stage) * 1000)
-            stage = time.perf_counter()
-            self.player.audio_set_volume(self.player_bar.volume_slider.value())
+            self.player.set_volume(self.player_bar.volume_slider.value())
             self._log_playback_timing("set_volume", (time.perf_counter() - stage) * 1000)
             stage = time.perf_counter()
-            result = self.player.play()
+            self.player.play()
             self._log_playback_timing("play_call", (time.perf_counter() - stage) * 1000)
-            if result == -1:
-                raise RuntimeError("VLC failed to start playback")
             self._player_media_path = path
         except Exception as exc:
             self._skip_failed_track(f"Ошибка воспроизведения: {exc}")
@@ -5156,12 +4728,12 @@ class MainWindow(QMainWindow):
             self._start_current()
             return
         try:
-            state = self.player.get_state()
-            if state == vlc.State.Playing:
+            state = self.player.state()
+            if state == PlaybackState.PLAYING:
                 self.player.pause()
                 try:
                     self.settings["last_track_rel"] = (self.current_track or {}).get("relative_path", "")
-                    self.settings["last_position_ms"] = max(0, int(self.player.get_time()))
+                    self.settings["last_position_ms"] = max(0, int(self.player.position_ms()))
                     self._last_progress_saved_ms = self.settings["last_position_ms"]
                     self._settings_timer.start()
                 except Exception:
@@ -5258,15 +4830,15 @@ class MainWindow(QMainWindow):
 
     def change_volume(self, value: int) -> None:
         if self.player is not None:
-            self.player.audio_set_volume(int(value))
+            self.player.set_volume(int(value))
         self.settings["volume"] = int(value)
         self._settings_timer.start()
 
     def seek_to(self, promille: int) -> None:
         try:
-            length = self.player.get_length()
+            length = self.player.duration_ms()
             if length > 0:
-                self.player.set_time(int(length * max(0, min(1000, promille)) / 1000))
+                self.player.seek(int(length * max(0, min(1000, promille)) / 1000))
         except Exception:
             pass
 
@@ -5422,31 +4994,31 @@ class MainWindow(QMainWindow):
         if not self._player_media_path or self.player is None:
             return
         try:
-            state = self.player.get_state()
-            if state == vlc.State.Ended:
+            state = self.player.state()
+            if state == PlaybackState.ENDED:
                 self._finish_listening_session(completed=True)
                 self.play_next(ended=True)
                 return
-            if state == vlc.State.Error:
+            if state == PlaybackState.ERROR:
                 self._skip_failed_track("Аудиодвижок не смог прочитать файл")
                 return
 
-            current = max(0, self.player.get_time())
-            if self._resume_position_pending > 0 and state == vlc.State.Playing:
+            current = max(0, self.player.position_ms())
+            if self._resume_position_pending > 0 and state == PlaybackState.PLAYING:
                 resume_at = self._resume_position_pending
                 self._resume_position_pending = 0
                 try:
-                    self.player.set_time(resume_at)
-                    current = max(0, self.player.get_time())
+                    self.player.seek(resume_at)
+                    current = max(0, self.player.position_ms())
                     if current < resume_at - 1000:
                         current = resume_at
                 except Exception:
                     current = resume_at
-            total = self.player.get_length()
+            total = self.player.duration_ms()
             if total <= 0:
                 total = self.track_duration
             self.player_bar.set_progress(current, total)
-            is_playing = state == vlc.State.Playing
+            is_playing = state == PlaybackState.PLAYING
             relative_path = str((self.current_track or {}).get("relative_path") or "")
             if relative_path and is_playing and not self._resume_position_pending:
                 self.settings["last_track_rel"] = relative_path
@@ -5562,15 +5134,15 @@ class MainWindow(QMainWindow):
             return
         if event.key() == Qt.Key.Key_Left:
             try:
-                current = max(0, self.player.get_time() - 5000)
-                self.player.set_time(current)
+                current = max(0, self.player.position_ms() - 5000)
+                self.player.seek(current)
             except Exception:
                 pass
             return
         if event.key() == Qt.Key.Key_Right:
             try:
-                current = max(0, self.player.get_time() + 5000)
-                self.player.set_time(current)
+                current = max(0, self.player.position_ms() + 5000)
+                self.player.seek(current)
             except Exception:
                 pass
             return
@@ -5594,7 +5166,7 @@ class MainWindow(QMainWindow):
             self.settings["last_track_rel"] = self.current_track.get("relative_path", "")
             self.settings["last_track_media_id"] = self.current_track.get("media_id", "")
             if self.player is not None and self._player_media_path and not self._resume_position_pending:
-                position = self.player.get_time()
+                position = self.player.position_ms()
                 if position >= 0:
                     self.settings["last_position_ms"] = position
         if not self.isMaximized():

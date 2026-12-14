@@ -132,7 +132,7 @@ class IncrementalScannerTests(unittest.TestCase):
                 "TIT2": Frame("Song"),
             },
         })()
-        with mock.patch.object(main, "MP3", return_value=mp3_audio):
+        with mock.patch.object(main.scanning, "MP3", return_value=mp3_audio):
             mp3_meta = main.ScanTask.parse_media(mp3_path)
         self.assertEqual(mp3_meta["artist"], "Album Artist")
         self.assertEqual(mp3_meta["track_artist"], "Track Artist")
@@ -143,7 +143,7 @@ class IncrementalScannerTests(unittest.TestCase):
             "info": info,
             "tags": {"©ART": ["Track Artist"], "aART": ["Album Artist"], "©alb": ["Compilation"], "©nam": ["Song"]},
         })()
-        with mock.patch.object(main, "MP4", return_value=m4a_audio):
+        with mock.patch.object(main.scanning, "MP4", return_value=m4a_audio):
             m4a_meta = main.ScanTask.parse_media(m4a_path)
         self.assertEqual(m4a_meta["artist"], "Album Artist")
         self.assertEqual(m4a_meta["track_artist"], "Track Artist")
@@ -154,7 +154,7 @@ class IncrementalScannerTests(unittest.TestCase):
             "info": info,
             "tags": {"artist": ["Track Artist"], "albumartist": ["Album Artist"], "album": ["Compilation"], "title": ["Song"]},
         })()
-        with mock.patch.object(main, "MutagenFile", return_value=easy_audio):
+        with mock.patch.object(main.scanning, "MutagenFile", return_value=easy_audio):
             flac_meta = main.ScanTask.parse_media(flac_path)
         self.assertEqual(flac_meta["artist"], "Album Artist")
         self.assertEqual(flac_meta["track_artist"], "Track Artist")

@@ -1,6 +1,6 @@
 """Тема Qt для основных страниц и компонентов."""
 
-from .design import ACCENT, ACCENT_HOVER, ACCENT_PRESSED, BG, DIM, TEXT
+from .design import ACCENT, ACCENT_HOVER, ACCENT_PRESSED, BG, BORDER, DIM, SURFACE_ACTIVE, SURFACE_HOVER, TEXT
 
 
 def apply_stylesheet(window) -> None:
@@ -464,14 +464,14 @@ def apply_stylesheet(window) -> None:
         QProgressBar::chunk {{ background: {ACCENT}; border-radius: 7px; }}
         #CollectionList {{
             background: rgba(25, 25, 29, 218);
-            border: 1px solid #303036;
+            border: 1px solid {BORDER};
             border-radius: 12px;
             padding: 5px;
             outline: 0;
         }}
         #CollectionList::item {{ min-height: 38px; padding: 3px 12px; border-radius: 7px; }}
-        #CollectionList::item:hover {{ background: #25252a; }}
-        #CollectionList::item:selected {{ background: #303035; color: {ACCENT}; }}
+        #CollectionList::item:hover {{ background: {SURFACE_HOVER}; }}
+        #CollectionList::item:selected {{ background: {SURFACE_ACTIVE}; color: {ACCENT}; }}
         #CollectionList:focus {{ border-color: {ACCENT}; }}
         #SectionTitle {{ font-size: 19px; font-weight: 700; }}
         QMenu {{

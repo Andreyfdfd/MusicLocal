@@ -64,7 +64,7 @@ if errorlevel 1 goto PIP_ERROR
 if errorlevel 1 goto PIP_ERROR
 
 echo.
-echo [2/5] Генерация ICO из image.png...
+echo [2/5] Генерация ICO из общей иконки луны...
 "%PYTHON%" "prepare_exact_icon.py"
 if errorlevel 1 goto BUILD_ERROR
 

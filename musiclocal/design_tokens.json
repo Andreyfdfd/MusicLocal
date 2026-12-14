@@ -1,0 +1,28 @@
+{
+  "version": 1,
+  "colors": {
+    "bg": "#111114",
+    "bg_deep": "#0c0c0f",
+    "surface": "#19191d",
+    "surface_hover": "#25252a",
+    "surface_active": "#303035",
+    "surface_soft": "#151518",
+    "border": "#303036",
+    "text": "#ffffff",
+    "muted": "#b8b8c0",
+    "dim": "#8c8c96",
+    "accent": "#ffdf00",
+    "accent_hover": "#ffe84a",
+    "accent_pressed": "#e6c900",
+    "success": "#a6df4f",
+    "danger": "#ff6666"
+  },
+  "dimensions": {
+    "sidebar_width": 240,
+    "bottom_player_height": 100,
+    "album_card_width": 230,
+    "album_card_height": 314,
+    "album_cover_size": 210,
+    "track_row_height": 72
+  }
+}

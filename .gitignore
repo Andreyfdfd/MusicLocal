@@ -72,3 +72,7 @@ logs/
 /release/
 
 # Preserve legitimate project assets/configuration explicitly in Git when needed.
+
+# Generated locally
+/local_music_moon.ico
+/.serena/

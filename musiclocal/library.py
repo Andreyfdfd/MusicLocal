@@ -1,13 +1,34 @@
 """Запросы к индексу медиатеки."""
 
 from pathlib import Path
-from typing import Optional
+from typing import NotRequired, Optional
+
+from .contracts import Album, Artist, Track
 
 from .formatting import safe_text
 from .identity import legacy_media_id, MEDIA_PREFIX
 
 
-def _track_from_row(row) -> dict:
+class IndexedTrack(Track):
+    id: int
+    file_path: str
+    relative_path: str
+    file_size: int
+    mtime: float
+    favorite: bool
+    cover_path: str
+    listened_ms: int
+
+
+class IndexedAlbum(Album):
+    id: int
+    cover_path: str
+    listened_ms: int
+    track_count: NotRequired[int]
+    sample_track_path: NotRequired[str]
+
+
+def _track_from_row(row) -> IndexedTrack:
     (
         tid,
         title,
@@ -80,7 +101,7 @@ def fetch_all_tracks(
     sort_mode: str = "Название",
     reverse: bool = False,
     genre: str = "Все жанры",
-) -> list[dict]:
+) -> list[IndexedTrack]:
     order_map = {
         "Название": "t.track_name COLLATE NOCASE, a.artist COLLATE NOCASE",
         "Исполнитель": "t.track_artist COLLATE NOCASE, t.track_name COLLATE NOCASE",
@@ -121,7 +142,7 @@ def search_tracks(
     music_folder: Path,
     *,
     artist: str = "",
-) -> list[dict]:
+) -> list[IndexedTrack]:
     order_map = {
         "Название": "t.track_name COLLATE NOCASE",
         "Исполнитель": "t.track_artist COLLATE NOCASE, t.track_name COLLATE NOCASE",
@@ -179,10 +200,10 @@ def search_tracks(
     return [_track_from_row(row) for row in rows]
 
 
-def fetch_artists(connect) -> list[tuple[str, int]]:
+def fetch_artists(connect) -> list[Artist]:
     conn = connect()
     try:
-        return conn.execute(
+        rows = conn.execute(
             """SELECT MIN(COALESCE(t.track_artist, a.artist)), COUNT(*)
                FROM tracks t JOIN albums a ON a.id=t.album_id
                GROUP BY CASEFOLD(COALESCE(t.track_artist, a.artist))
@@ -190,6 +211,7 @@ def fetch_artists(connect) -> list[tuple[str, int]]:
         ).fetchall()
     finally:
         conn.close()
+    return [{"name": name, "track_count": count} for name, count in rows]
 
 
 def fetch_genres(connect) -> list[str]:
@@ -205,7 +227,7 @@ def fetch_genres(connect) -> list[str]:
     return [safe_text(row[0], "Разное") for row in rows]
 
 
-def fetch_albums(connect, sort_mode: str = "Количество треков", reverse: bool = True) -> list[dict]:
+def fetch_albums(connect, sort_mode: str = "Количество треков", reverse: bool = True) -> list[IndexedAlbum]:
     order_map = {
         "Исполнитель": "a.artist COLLATE NOCASE, a.album_name COLLATE NOCASE",
         "Название": "a.album_name COLLATE NOCASE, a.artist COLLATE NOCASE",
@@ -228,7 +250,7 @@ def fetch_albums(connect, sort_mode: str = "Количество треков", 
                 (
                     SELECT COALESCE(SUM(ls.listened_ms), 0)
                     FROM listening_sessions ls
-                    WHERE ls.artist=a.artist AND ls.album=a.album_name
+                    WHERE COALESCE(NULLIF(ls.album_artist, ''), ls.artist)=a.artist AND ls.album=a.album_name
                 ) AS listened_ms,
                 (
                     SELECT t2.file_path FROM tracks t2
@@ -266,14 +288,14 @@ def fetch_albums(connect, sort_mode: str = "Количество треков", 
     ]
 
 
-def fetch_album_info(connect, album_id: int) -> Optional[dict]:
+def fetch_album_info(connect, album_id: int) -> Optional[IndexedAlbum]:
     conn = connect()
     try:
         row = conn.execute(
             """SELECT id, artist, album_name, year, cover_path,
                       (SELECT COALESCE(SUM(ls.listened_ms), 0)
                        FROM listening_sessions ls
-                       WHERE ls.artist=albums.artist AND ls.album=albums.album_name)
+                       WHERE COALESCE(NULLIF(ls.album_artist, ''), ls.artist)=albums.artist AND ls.album=albums.album_name)
                FROM albums WHERE id=?""",
             (album_id,),
         ).fetchone()
@@ -291,7 +313,7 @@ def fetch_album_info(connect, album_id: int) -> Optional[dict]:
     }
 
 
-def fetch_album_tracks(connect, album_id: int) -> list[dict]:
+def fetch_album_tracks(connect, album_id: int) -> list[IndexedTrack]:
     conn = connect()
     try:
         rows = conn.execute(
@@ -303,7 +325,7 @@ def fetch_album_tracks(connect, album_id: int) -> list[dict]:
     return [_track_from_row(row) for row in rows]
 
 
-def fetch_favorite_tracks(connect, music_folder: Path) -> list[dict]:
+def fetch_favorite_tracks(connect, music_folder: Path) -> list[IndexedTrack]:
     conn = connect()
     try:
         rows = conn.execute(
@@ -376,7 +398,7 @@ def set_favorite(connect, track_id: int, value: bool) -> set[int]:
         conn.close()
 
 
-def tracks_by_media(conn, media_ids: list[str]) -> dict[str, dict]:
+def tracks_by_media(conn, media_ids: list[str]) -> dict[str, IndexedTrack]:
     """Resolve references in batches. The first indexed copy is used for duplicates."""
     tracks = {}
     for offset in range(0, len(media_ids), 500):
@@ -391,7 +413,7 @@ def tracks_by_media(conn, media_ids: list[str]) -> dict[str, dict]:
     return tracks
 
 
-def find_history_track(connect, key: str) -> Optional[dict]:
+def find_history_track(connect, key: str) -> Optional[IndexedTrack]:
     conn = connect()
     try:
         if key.startswith(MEDIA_PREFIX):
