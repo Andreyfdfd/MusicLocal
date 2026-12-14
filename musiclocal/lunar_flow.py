@@ -21,6 +21,7 @@ LAYOUT = LUNAR["layout"]
 MOTION = LUNAR["motion"]
 WAVE = LUNAR["wave"]
 MOON_PATH = Path(__file__).resolve().parents[1] / "assets" / "local_music_moon.png"
+WAVE_EPOCH = time.monotonic()
 
 
 @lru_cache(maxsize=96)
@@ -144,7 +145,6 @@ class LunarHero(QFrame):
         self._ink_strength = ink_strength
         self._pulses = deque(maxlen=MOTION["impulse_limit"])
         self._motion = "full"
-        self._epoch = time.monotonic()
         self._timer = QTimer(self)
         self._timer.setTimerType(Qt.TimerType.PreciseTimer)
         self._timer.setInterval(MOTION["frame_ms"])
@@ -204,7 +204,7 @@ class LunarHero(QFrame):
         painter.fillPath(shell, QColor(BG_DEEP))
         painter.save()
         painter.setClipPath(shell)
-        self._paint_wave(painter, w, h, time.monotonic())
+        self.paint_ambient(painter, w, h)
         if not self._moon.isNull():
             size = h * 1.04
             painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_Screen)
@@ -215,8 +215,9 @@ class LunarHero(QFrame):
         painter.strokePath(shell, QPen(QColor(BORDER), 1))
         painter.end()
 
-    def _paint_wave(self, painter, w, h, now):
-        phase = (now - self._epoch) * .32 if self._motion == "full" else 0
+    def paint_ambient(self, painter, w, h):
+        now = time.monotonic()
+        phase = (now - WAVE_EPOCH) * .32 if self._motion == "full" else 0
         count = WAVE["lines"]
         spread = .45 if self._motion == "reduced" else 1
         lifetime = MOTION["impulse_ms"] / 1000

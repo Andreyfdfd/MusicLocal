@@ -83,8 +83,9 @@ from yearly_recap import fetch_available_years, fetch_yearly_recap
 # ПУТИ И НАСТРОЙКИ ПРИЛОЖЕНИЯ
 # ============================================================================
 
-APP_NAME = "Local Music"
-LUNAR_FLOW_PREVIEW = os.environ.get("LOCALMUSIC_LUNAR_FLOW") == "1"
+APP_NAME = "Music Local"
+LUNAR_FLOW_ENABLED = os.environ.get("LOCALMUSIC_LUNAR_FLOW", "1") != "0"
+LUNAR_FLOW_PREVIEW = os.environ.get("LOCALMUSIC_LUNAR_FLOW") == "1" and not getattr(sys, "frozen", False)
 APP_DIR = Path(os.environ["LOCALMUSIC_PROFILE_DIR"]).expanduser() if os.environ.get("LOCALMUSIC_PROFILE_DIR") else (
     Path(os.environ.get("LOCALAPPDATA", Path.home())) / ("LocalMusicLunarFlow" if LUNAR_FLOW_PREVIEW else "LocalMusic")
 )
@@ -351,6 +352,8 @@ def create_desktop_shortcut_async() -> None:
     """
     if os.name != "nt" or not getattr(sys, "frozen", False):
         return
+    if os.environ.get("LOCALMUSIC_PROFILE_DIR") or Path(sys.executable).with_name("INSTALL_INFO.json").is_file():
+        return
 
     def worker() -> None:
         try:
@@ -359,7 +362,7 @@ def create_desktop_shortcut_async() -> None:
                 "preview" in executable.stem.casefold()
                 or "preview" in executable.parent.name.casefold()
             )
-            shortcut_name = "Local Music Preview.lnk" if is_preview else "Local Music.lnk"
+            shortcut_name = "Music Local Preview.lnk" if is_preview else "Music Local.lnk"
             desktop = _desktop_path()
             desktop.mkdir(parents=True, exist_ok=True)
             shortcut = desktop / shortcut_name
@@ -2817,6 +2820,7 @@ class LibraryPage(QWidget):
         self.genre_combo.blockSignals(False)
 
     def refresh(self, query: str | None = None) -> None:
+        self._refresh_on_show = False
         if query is not None:
             self.query = query
         self.genre = self._genre_filter_values.get(self.genre_combo.currentText())
@@ -2859,6 +2863,17 @@ class LibraryPage(QWidget):
             self.empty.show()
             self.scroll.hide()
         QTimer.singleShot(0, lambda: self.track_list.load_visible_covers(0, self.scroll.viewport().height()))
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        if getattr(self, "_refresh_on_show", False):
+            self.refresh()
+
+    def invalidate_results(self) -> None:
+        if self.isVisible():
+            self.refresh()
+        else:
+            self._refresh_on_show = True
 
     def _genre_changed(self, _text: str) -> None:
         self.refresh()
@@ -3578,14 +3593,14 @@ class MainWindow(QMainWindow):
     vlc_init_completed = pyqtSignal(object, object)
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("Music Local" if LUNAR_FLOW_PREVIEW else APP_NAME)
+        self.setWindowTitle(APP_NAME)
         runtime_icon = _create_runtime_icon()
         if runtime_icon and runtime_icon.is_file():
             self.setWindowIcon(QIcon(str(runtime_icon)))
         self.setMinimumSize(1200, 720)
 
         self.settings = load_settings()
-        self._lunar = LUNAR_FLOW_PREVIEW
+        self._lunar = LUNAR_FLOW_ENABLED
         self._lunar_motion = self.settings.get("lunar_motion", "full")
         configured_folder = configured_music_folder(self.settings)
         self._music_folder_configured = configured_folder is not None
@@ -3668,8 +3683,14 @@ class MainWindow(QMainWindow):
         if background is None:
             return
         if getattr(self, "_lunar", False):
-            stage_visible = self.stack.currentWidget() in (self.overview, self.now_playing_page)
+            page = self.stack.currentWidget()
+            stage_visible = page in (self.overview, self.now_playing_page)
+            recap_visible = page is self.yearly_recap_page
             background.solid_background = stage_visible
+            background.set_lunar_painter(
+                self.overview.hero.paint_ambient if recap_visible else None,
+                lunar_flow.MOTION["frame_ms"],
+            )
             background.set_ambient_enabled(not stage_visible and not self.isMinimized() and self._lunar_motion == "full")
             background.update()
         else:
@@ -3720,8 +3741,7 @@ class MainWindow(QMainWindow):
         self.sidebar.folder_clicked.connect(self.choose_music_folder)
         root.addWidget(self.sidebar)
 
-        # A single animated wave canvas sits behind the entire page stack.
-        # YearlyRecapPage remains transparent and reveals this exact live phase.
+        # The transparent recap borrows the home renderer and its phase.
         content = WaveBackground()
         self.content_background = content
         content.setObjectName("Content")
@@ -3994,7 +4014,7 @@ class MainWindow(QMainWindow):
 
         if count > 0 and same_root_hint:
             self.home.load_albums("Количество треков", True)
-            self.library.refresh("")
+            self.library.invalidate_results()
             self._select_first_track()
             self.statusBar().showMessage("Библиотека загружена; проверяем изменения…")
             self.start_scan(silent=True)
@@ -4101,7 +4121,7 @@ class MainWindow(QMainWindow):
             self.home._loaded_once = False
 
         self.library.reload_genres()
-        self.library.refresh()
+        self.library.invalidate_results()
         self.library.set_playing(self.current_path)
         self.favorites_page.refresh()
         self.favorites_page.set_playing(self.current_path)
@@ -4156,11 +4176,7 @@ class MainWindow(QMainWindow):
             else:
                 self.home._loaded_once = False
             # Re-query all views whose album-level cover paths may have changed.
-            query = (
-                self.search_header.edit.text().strip()
-                if self.sidebar.btn_search.isChecked() else ""
-            )
-            self.library.refresh(query)
+            self.library.invalidate_results()
             self.library.set_playing(self.current_path)
             if current_page is self.album_page and self.album_page.album_id is not None:
                 self.album_page.load(self.album_page.album_id)

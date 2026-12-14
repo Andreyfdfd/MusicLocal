@@ -667,11 +667,18 @@ class WaveBackground(QWidget):
         super().__init__(parent)
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, False)
         self.solid_background = False
+        self._lunar_painter = None
         self.setAutoFillBackground(False)
         self._ambient_phase = 0.0
         self._ambient_timer = QTimer(self)
         self._ambient_timer.setInterval(50)
         self._ambient_timer.timeout.connect(self._advance_ambient)
+
+    def set_lunar_painter(self, draw, interval: int) -> None:
+        self._lunar_painter = draw
+        period = interval if draw is not None else 50
+        if self._ambient_timer.interval() != period:
+            self._ambient_timer.setInterval(period)
 
     def set_ambient_enabled(self, enabled: bool) -> None:
         enabled = bool(enabled)
@@ -735,6 +742,11 @@ class WaveBackground(QWidget):
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         width = max(1, self.width())
         height = max(1, self.height())
+        if self._lunar_painter is not None:
+            painter.fillRect(self.rect(), QColor(BG))
+            self._lunar_painter(painter, width, height)
+            painter.end()
+            return
 
         base = QLinearGradient(0, 0, width, height)
         base.setColorAt(0.0, QColor("#1b1b20"))
