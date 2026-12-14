@@ -1,0 +1,302 @@
+"""Запросы к индексу медиатеки."""
+
+from pathlib import Path
+from typing import Optional
+
+from .formatting import safe_text
+
+
+def _track_from_row(row) -> dict:
+    (
+        tid,
+        title,
+        genre,
+        file_path,
+        relative_path,
+        duration,
+        file_size,
+        mtime,
+        favorite,
+        artist,
+        track_artist,
+        album,
+        year,
+        cover_path,
+        listened_ms,
+    ) = row
+    return {
+        "id": int(tid),
+        "track_name": safe_text(title, Path(file_path).stem if file_path else "Неизвестный трек"),
+        "genre": safe_text(genre, "Разное"),
+        "file_path": file_path or "",
+        "relative_path": relative_path or "",
+        "duration_ms": int(duration or 0),
+        "file_size": int(file_size or 0),
+        "mtime": float(mtime or 0),
+        "favorite": bool(favorite),
+        "artist": safe_text(artist, "Неизвестный исполнитель"),
+        "track_artist": safe_text(track_artist, safe_text(artist, "Неизвестный исполнитель")),
+        "album": safe_text(album, "Без названия"),
+        "year": year,
+        "cover_path": cover_path or "",
+        "listened_ms": int(listened_ms or 0),
+    }
+
+
+def _base_track_sql() -> str:
+    return """
+        SELECT
+            t.id,
+            t.track_name,
+            t.genre,
+            t.file_path,
+            t.relative_path,
+            t.duration_ms,
+            t.file_size,
+            t.mtime,
+            t.favorite,
+            a.artist,
+            COALESCE(t.track_artist, a.artist),
+            a.album_name,
+            a.year,
+            a.cover_path,
+            COALESCE((
+                SELECT SUM(ls.listened_ms)
+                FROM listening_sessions ls
+                WHERE ls.track_key=t.file_path
+            ), 0) AS listened_ms
+        FROM tracks t
+        JOIN albums a ON a.id=t.album_id
+    """
+
+
+def fetch_all_tracks(
+    connect,
+    music_folder: Path,
+    sort_mode: str = "Название",
+    reverse: bool = False,
+    genre: str = "Все жанры",
+) -> list[dict]:
+    order_map = {
+        "Название": "t.track_name COLLATE NOCASE, a.artist COLLATE NOCASE",
+        "Исполнитель": "t.track_artist COLLATE NOCASE, t.track_name COLLATE NOCASE",
+        "Альбом": "a.album_name COLLATE NOCASE, t.track_name COLLATE NOCASE",
+        "Жанр": "t.genre COLLATE NOCASE, t.track_name COLLATE NOCASE",
+        "Год": "a.year IS NULL, a.year, t.track_name COLLATE NOCASE",
+        "Длительность": "t.duration_ms, t.track_name COLLATE NOCASE",
+        "Размер файла": "t.file_size, t.track_name COLLATE NOCASE",
+        "Изменение файла": "t.mtime, t.track_name COLLATE NOCASE",
+        "Время прослушивания": "COALESCE((SELECT SUM(ls.listened_ms) FROM listening_sessions ls WHERE ls.track_key=t.file_path), 0), t.track_name COLLATE NOCASE",
+    }
+    direction = "DESC" if reverse else "ASC"
+    order = order_map.get(sort_mode, order_map["Название"])
+    conn = connect()
+    try:
+        sql = _base_track_sql()
+        args: list[object] = []
+        if genre != "Все жанры":
+            sql += " WHERE t.genre = ?"
+            args.append(genre)
+        if sort_mode == "Время прослушивания":
+            primary_order = order.split(", t.track_name COLLATE NOCASE", 1)[0]
+            sql += f" ORDER BY {primary_order} {direction}, t.track_name COLLATE NOCASE ASC"
+        else:
+            sql += f" ORDER BY {order} {direction}"
+        rows = conn.execute(sql, args).fetchall()
+    finally:
+        conn.close()
+    return [_track_from_row(row) for row in rows]
+
+
+def search_tracks(
+    connect,
+    query: str,
+    genre: str | tuple[str, ...] | None,
+    sort_mode: str,
+    reverse: bool,
+    music_folder: Path,
+) -> list[dict]:
+    order_map = {
+        "Название": "t.track_name COLLATE NOCASE",
+        "Исполнитель": "t.track_artist COLLATE NOCASE, t.track_name COLLATE NOCASE",
+        "Альбом": "a.album_name COLLATE NOCASE, t.track_name COLLATE NOCASE",
+        "Жанр": "t.genre COLLATE NOCASE, t.track_name COLLATE NOCASE",
+        "Год": "a.year IS NULL, a.year, t.track_name COLLATE NOCASE",
+        "Длительность": "t.duration_ms, t.track_name COLLATE NOCASE",
+        "Размер файла": "t.file_size, t.track_name COLLATE NOCASE",
+        "Изменение файла": "t.mtime, t.track_name COLLATE NOCASE",
+        "Время прослушивания": "COALESCE((SELECT SUM(ls.listened_ms) FROM listening_sessions ls WHERE ls.track_key=t.file_path), 0), t.track_name COLLATE NOCASE",
+    }
+    direction = "DESC" if reverse else "ASC"
+    order = order_map.get(sort_mode, order_map["Название"])
+    pattern = f"%{query.strip()}%"
+    sql = _base_track_sql()
+    conditions: list[str] = []
+    args: list[object] = []
+
+    if query.strip():
+        conditions.append(
+            "(CASEFOLD(t.track_name) LIKE CASEFOLD(?) "
+            "OR CASEFOLD(t.track_artist) LIKE CASEFOLD(?) "
+            "OR CASEFOLD(a.artist) LIKE CASEFOLD(?) "
+            "OR CASEFOLD(a.album_name) LIKE CASEFOLD(?) "
+            "OR CASEFOLD(t.genre) LIKE CASEFOLD(?) "
+            "OR CASEFOLD(t.file_path) LIKE CASEFOLD(?))"
+        )
+        args.extend([pattern] * 6)
+    if genre and genre != "Все жанры":
+        selected_genres = (genre,) if isinstance(genre, str) else tuple(genre)
+        selected_genres = tuple(value for value in selected_genres if value)
+        if len(selected_genres) == 1:
+            conditions.append("t.genre=?")
+            args.append(selected_genres[0])
+        elif selected_genres:
+            placeholders = ",".join("?" for _ in selected_genres)
+            conditions.append(f"t.genre IN ({placeholders})")
+            args.extend(selected_genres)
+
+    conn = connect()
+    try:
+        if conditions:
+            sql += " WHERE " + " AND ".join(conditions)
+        if sort_mode == "Время прослушивания":
+            primary_order = order.split(", t.track_name COLLATE NOCASE", 1)[0]
+            sql += f" ORDER BY {primary_order} {direction}, t.track_name COLLATE NOCASE ASC"
+        else:
+            sql += f" ORDER BY {order} {direction}"
+        rows = conn.execute(sql, args).fetchall()
+    finally:
+        conn.close()
+    return [_track_from_row(row) for row in rows]
+
+
+def fetch_genres(connect) -> list[str]:
+    conn = connect()
+    try:
+        rows = conn.execute(
+            "SELECT DISTINCT genre FROM tracks "
+            "WHERE genre IS NOT NULL AND TRIM(genre)<>'' "
+            "ORDER BY genre COLLATE NOCASE"
+        ).fetchall()
+    finally:
+        conn.close()
+    return [safe_text(row[0], "Разное") for row in rows]
+
+
+def fetch_albums(connect, sort_mode: str = "Количество треков", reverse: bool = True) -> list[dict]:
+    order_map = {
+        "Исполнитель": "a.artist COLLATE NOCASE, a.album_name COLLATE NOCASE",
+        "Название": "a.album_name COLLATE NOCASE, a.artist COLLATE NOCASE",
+        "Год": "a.year IS NULL, a.year, a.album_name COLLATE NOCASE",
+        "Количество треков": "COUNT(t.id), a.album_name COLLATE NOCASE",
+    }
+    direction = "DESC" if reverse else "ASC"
+    order = order_map.get(sort_mode, order_map["Исполнитель"])
+    conn = connect()
+    try:
+        rows = conn.execute(
+            f"""
+            SELECT
+                a.id,
+                a.artist,
+                a.album_name,
+                a.year,
+                a.cover_path,
+                COUNT(t.id) AS track_count,
+                (
+                    SELECT COALESCE(SUM(ls.listened_ms), 0)
+                    FROM listening_sessions ls
+                    WHERE ls.artist=a.artist AND ls.album=a.album_name
+                ) AS listened_ms,
+                (
+                    SELECT t2.file_path FROM tracks t2
+                    WHERE t2.album_id=a.id ORDER BY t2.id LIMIT 1
+                ) AS sample_track_path
+            FROM albums a
+            LEFT JOIN tracks t ON t.album_id=a.id
+            GROUP BY a.id
+            ORDER BY {order} {direction}
+            """
+        ).fetchall()
+    finally:
+        conn.close()
+    if sort_mode == "Количество треков":
+        # Python-side tie-break makes the desired default deterministic across
+        # SQLite versions and avoids alias-resolution differences in ORDER BY.
+        rows.sort(
+            key=lambda row: (
+                -int(row[5] or 0) if reverse else int(row[5] or 0),
+                safe_text(row[2], "Без названия").casefold(),
+            )
+        )
+    return [
+        {
+            "id": int(row[0]),
+            "artist": safe_text(row[1], "Неизвестный исполнитель"),
+            "album": safe_text(row[2], "Без названия"),
+            "year": row[3],
+            "cover_path": row[4] or "",
+            "track_count": int(row[5] or 0),
+            "listened_ms": int(row[6] or 0),
+            "sample_track_path": row[7] or "",
+        }
+        for row in rows
+    ]
+
+
+def fetch_album_info(connect, album_id: int) -> Optional[dict]:
+    conn = connect()
+    try:
+        row = conn.execute(
+            """SELECT id, artist, album_name, year, cover_path,
+                      (SELECT COALESCE(SUM(ls.listened_ms), 0)
+                       FROM listening_sessions ls
+                       WHERE ls.artist=albums.artist AND ls.album=albums.album_name)
+               FROM albums WHERE id=?""",
+            (album_id,),
+        ).fetchone()
+    finally:
+        conn.close()
+    if not row:
+        return None
+    return {
+        "id": int(row[0]),
+        "artist": safe_text(row[1], "Неизвестный исполнитель"),
+        "album": safe_text(row[2], "Без названия"),
+        "year": row[3],
+        "cover_path": row[4] or "",
+        "listened_ms": int(row[5] or 0),
+    }
+
+
+def fetch_album_tracks(connect, album_id: int) -> list[dict]:
+    conn = connect()
+    try:
+        rows = conn.execute(
+            _base_track_sql() + " WHERE a.id=? ORDER BY t.id ASC",
+            (album_id,),
+        ).fetchall()
+    finally:
+        conn.close()
+    return [_track_from_row(row) for row in rows]
+
+
+def fetch_favorite_tracks(connect, music_folder: Path) -> list[dict]:
+    conn = connect()
+    try:
+        rows = conn.execute(
+            _base_track_sql() + " WHERE t.favorite=1 ORDER BY t.track_name COLLATE NOCASE, "
+            "COALESCE(t.track_artist, a.artist) COLLATE NOCASE"
+        ).fetchall()
+    finally:
+        conn.close()
+    return [_track_from_row(row) for row in rows]
+
+
+def set_favorite(connect, track_id: int, value: bool) -> None:
+    conn = connect()
+    try:
+        conn.execute("UPDATE tracks SET favorite=? WHERE id=?", (1 if value else 0, track_id))
+        conn.commit()
+    finally:
+        conn.close()
