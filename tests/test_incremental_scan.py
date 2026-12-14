@@ -68,7 +68,8 @@ class IncrementalScannerTests(unittest.TestCase):
 
         favorite = main.fetch_favorite_tracks(moved_root)[0]
         self.assertEqual(favorite["media_id"], track["media_id"])
-        self.assertEqual(Path(favorite["file_path"]), moved_root / track_path.relative_to(self.music))
+        moved_file = moved_root / track_path.relative_to(self.music)
+        self.assertTrue(Path(favorite["file_path"]).samefile(moved_file))
         self.assertEqual(favorite["listened_ms"], 2000)
         self.assertEqual(main.fetch_listening_summary()["tracks"], 1)
 
