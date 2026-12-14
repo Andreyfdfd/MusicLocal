@@ -1,0 +1,32 @@
+Music Local 2.0.0 — third-party notices
+
+The application includes the following components. Exact Python package versions
+are recorded in BUILD_INFO.txt. License notices shipped with the components
+are in licenses/ and vlc/.
+
+PyQt6 (GPL-3.0-only wheels), Qt (LGPL v3 wheels) and PyQt6-sip
+https://www.riverbankcomputing.com/software
+https://www.riverbankcomputing.com/commercial/pyqt
+https://www.qt.io/licensing/open-source-lgpl-obligations
+
+Mutagen (GPL-2.0-or-later)
+https://github.com/quodlibet/mutagen
+
+python-vlc (LGPL-2.1-or-later) and VLC 3.0.24 runtime from VideoLAN
+https://pypi.org/project/python-vlc/
+https://download.videolan.org/pub/videolan/vlc/3.0.24/
+https://docs.videolan.me/vlc-user/en/support/faq/legalconcerns.html
+libVLC is LGPL-licensed. Individual bundled plugins have their own licensing.
+
+Pillow (MIT-CMU), Python (PSF) and PyInstaller (GPL with bootloader exception)
+https://pillow.readthedocs.io/
+https://www.python.org/downloads/source/
+https://pyinstaller.org/en/stable/license.html
+
+.NET 10 Windows Desktop runtime (MIT and third-party notices)
+https://github.com/dotnet/runtime
+https://github.com/dotnet/winforms
+
+This notice accompanies an installation candidate. Before external binary
+distribution, the project owner must settle the Music Local license and
+provide the corresponding sources and notices required by the selected terms.

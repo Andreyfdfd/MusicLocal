@@ -1,0 +1,9 @@
+# Windows x64 release build on Python 3.14
+PyQt6==6.12.1
+PyQt6-Qt6==6.12.1
+PyQt6-sip==13.13.1
+python-vlc==3.0.21203
+mutagen==1.48.1
+Pillow==13.0.0
+PyInstaller==6.22.3
+pyinstaller-hooks-contrib==2026.11

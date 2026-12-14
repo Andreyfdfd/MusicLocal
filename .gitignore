@@ -70,5 +70,11 @@ logs/
 /dist/
 /dist-staging/
 /release/
+/installer/bin/
+/installer/obj/
 
 # Preserve legitimate project assets/configuration explicitly in Git when needed.
+
+# Generated locally
+/local_music_moon.ico
+/.serena/

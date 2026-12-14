@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-Local Music — локальный музыкальный клиент для Windows.
+Music Local — локальный музыкальный клиент для Windows.
 
 Цель этой версии:
     - аккуратная десктопная компоновка в духе Яндекс Музыки;
@@ -44,28 +44,62 @@ import threading
 import time
 from datetime import datetime
 from collections import OrderedDict
+from contextlib import closing
 from pathlib import Path
 from typing import Optional
 
+from functools import partial
+from itertools import chain
+
+from musiclocal import database, library, listening, playback_queue, playlists, scanning, transfer
+from musiclocal import listening_view, lunar_flow
+from musiclocal import settings as profile_settings
+from musiclocal.audio import VLCInitTask, VlcAudioEngine
+from musiclocal.contracts import AudioEngine, PlaybackState
+from musiclocal.collection_views import BrowsePage, OverviewPage, PlaylistsPage, ProfileTask
+from musiclocal.design import (
+    ACCENT, ACCENT_HOVER, ACCENT_PRESSED, ALBUM_CARD_HEIGHT,
+    ALBUM_CARD_WIDTH, ALBUM_COVER_SIZE, BG, BG_DEEP, BORDER, BOTTOM_PLAYER_HEIGHT,
+    DANGER, DIM, MUTED, SIDEBAR_WIDTH, SUCCESS, SURFACE, SURFACE_ACTIVE,
+    SURFACE_HOVER, SURFACE_SOFT, TEXT, TRACK_ROW_HEIGHT,
+)
+from musiclocal.identity import MEDIA_PREFIX
+from musiclocal.media_paths import AUDIO_EXTENSIONS, resolve_track_path
+from musiclocal.formatting import format_bytes, format_listening_ms, format_ms, safe_text
+from musiclocal.settings import configured_music_folder
+from musiclocal.stylesheet import apply_stylesheet
+from musiclocal.visuals import (
+    AnimatedStackedWidget, ClickableElidedLabel, ElidedLabel, IconButton,
+    PlayerBarTrackArea, PlayerFavoriteButton, PlayerModeButton, PlayerPlayButton,
+    QueueComboBox, SeekSlider, TransportButton, WaveBackground, YearlyRecapPage,
+)
+
 from mutagen import File as MutagenFile
+from artwork_fetcher import find_cover_bytes
+from playback_resume import find_saved_track_index, saved_resume_position_ms
+from yearly_recap import fetch_available_years, fetch_yearly_recap
 
 # ============================================================================
 # ПУТИ И НАСТРОЙКИ ПРИЛОЖЕНИЯ
 # ============================================================================
 
-APP_NAME = "Local Music"
-APP_DIR = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "LocalMusic"
+APP_NAME = "Music Local"
+LUNAR_FLOW_ENABLED = os.environ.get("LOCALMUSIC_LUNAR_FLOW", "1") != "0"
+LUNAR_FLOW_PREVIEW = os.environ.get("LOCALMUSIC_LUNAR_FLOW") == "1" and not getattr(sys, "frozen", False)
+APP_DIR = Path(os.environ["LOCALMUSIC_PROFILE_DIR"]).expanduser() if os.environ.get("LOCALMUSIC_PROFILE_DIR") else (
+    Path(os.environ.get("LOCALAPPDATA", Path.home())) / ("LocalMusicLunarFlow" if LUNAR_FLOW_PREVIEW else "LocalMusic")
+)
 APP_DIR.mkdir(parents=True, exist_ok=True)
 SETTINGS_PATH = APP_DIR / "settings.json"
+QUEUE_PATH = APP_DIR / "playback-queue.json"
 DB_PATH = APP_DIR / "music_collection.db"
 COVER_CACHE_DIR = APP_DIR / "covers"
 COVER_CACHE_DIR.mkdir(parents=True, exist_ok=True)
 ICON_PATH = APP_DIR / "local_music.ico"
 
-AUDIO_EXTENSIONS = {
-    ".mp3", ".m4a", ".flac", ".wav", ".ogg", ".opus",
-    ".wma", ".aac", ".ape", ".aif", ".aiff", ".alac",
-}
+TRACK_BATCH = 90
+ALBUM_BATCH = 30
+
 COVER_FILENAMES = (
     "cover.jpg", "cover.jpeg", "cover.png", "cover.webp",
     "folder.jpg", "folder.jpeg", "folder.png", "folder.webp",
@@ -75,71 +109,184 @@ COVER_FILENAMES = (
 
 # Визуальные размеры намеренно умеренные: никаких гигантских плиток на 27-дюймовом
 # мониторе, но при этом элементы управления остаются удобными на ноутбуке.
-SIDEBAR_WIDTH = 240
-BOTTOM_PLAYER_HEIGHT = 100
-ALBUM_CARD_WIDTH = 230
-ALBUM_CARD_HEIGHT = 314
-ALBUM_COVER_SIZE = 210
-TRACK_ROW_HEIGHT = 72
-TRACK_BATCH = 90
-ALBUM_BATCH = 30
 
 # Палитра — близкая к современной тёмной схеме музыкальных клиентов.
-BG = "#111114"
-BG_DEEP = "#0c0c0f"
-SURFACE = "#19191d"
-SURFACE_HOVER = "#25252a"
-SURFACE_ACTIVE = "#303035"
-SURFACE_SOFT = "#151518"
-BORDER = "#303036"
-TEXT = "#ffffff"
-MUTED = "#b8b8c0"
-DIM = "#8c8c96"
-ACCENT = "#ffdf00"
-ACCENT_HOVER = "#ffe84a"
-ACCENT_PRESSED = "#e6c900"
-SUCCESS = "#a6df4f"
-DANGER = "#ff6666"
 
-DEFAULT_SETTINGS = {
-    "music_folder": "",
-    "volume": 70,
-    "repeat_mode": 0,
-    "shuffle": False,
-    "last_track_rel": "",
-    "geometry": None,
-    "maximized": True,
+# Genre labels are translated for display only. Original tag values remain
+# unchanged in SQLite and are used for filtering, so custom genres are preserved.
+GENRE_TRANSLATIONS = {
+    "acoustic": "Акустика",
+    "alternative": "Альтернатива",
+    "alternative & punk": "Альтернатива и панк",
+    "alternative rock": "Альтернативный рок",
+    "ambient": "Эмбиент",
+    "ambient techno": "Эмбиент-техно",
+    "anime": "Аниме",
+    "blues": "Блюз",
+    "bluegrass": "Блюграсс",
+    "bossa nova": "Босса-нова",
+    "breakbeat": "Брейкбит",
+    "children": "Детская музыка",
+    "children's music": "Детская музыка",
+    "chillout": "Чилаут",
+    "classical": "Классическая музыка",
+    "club": "Клубная музыка",
+    "comedy": "Юмор",
+    "country": "Кантри",
+    "country rock": "Кантри-рок",
+    "dance": "Танцевальная музыка",
+    "dance pop": "Танцевальный поп",
+    "darkwave": "Дарквейв",
+    "death metal": "Дэт-метал",
+    "disco": "Диско",
+    "downtempo": "Даунтемпо",
+    "drill": "Дрилл",
+    "drum & bass": "Драм-н-бейс",
+    "drum and bass": "Драм-н-бейс",
+    "dubstep": "Дабстеп",
+    "easy listening": "Лёгкая музыка",
+    "electro": "Электро",
+    "electro house": "Электро-хаус",
+    "electronic": "Электронная музыка",
+    "electronic music": "Электронная музыка",
+    "electronica": "Электроника",
+    "emo": "Эмо",
+    "experimental": "Экспериментальная музыка",
+    "film score": "Музыка к кино",
+    "folk": "Фолк",
+    "funk": "Фанк",
+    "garage rock": "Гаражный рок",
+    "glitch": "Глитч",
+    "gospel": "Госпел",
+    "gothic": "Готика",
+    "gothic rock": "Готик-рок",
+    "grindcore": "Грайндкор",
+    "grunge": "Гранж",
+    "hard rock": "Хард-рок",
+    "hardcore": "Хардкор",
+    "hardstyle": "Хардстайл",
+    "heavy metal": "Хеви-метал",
+    "hip hop": "Хип-хоп",
+    "hip-hop": "Хип-хоп",
+    "hiphop": "Хип-хоп",
+    "house": "Хаус",
+    "indie": "Инди",
+    "indie pop": "Инди-поп",
+    "indie rock": "Инди-рок",
+    "industrial": "Индастриал",
+    "instrumental": "Инструментальная музыка",
+    "j-pop": "Джей-поп",
+    "jazz": "Джаз",
+    "k-pop": "К-поп",
+    "latin": "Латиноамериканская музыка",
+    "lo-fi": "Лоу-фай",
+    "lounge": "Лаунж",
+    "metal": "Метал",
+    "minimal": "Минимал",
+    "minimal techno": "Минимал-техно",
+    "musical": "Мюзикл",
+    "new age": "Нью-эйдж",
+    "new wave": "Новая волна",
+    "noise": "Нойз",
+    "opera": "Опера",
+    "other": "Другое",
+    "phonk": "Фонк",
+    "pop": "Поп",
+    "pop rock": "Поп-рок",
+    "post-hardcore": "Пост-хардкор",
+    "post-punk": "Постпанк",
+    "post punk": "Постпанк",
+    "post-rock": "Пост-рок",
+    "post rock": "Пост-рок",
+    "progressive": "Прогрессивная музыка",
+    "progressive metal": "Прогрессивный метал",
+    "progressive rock": "Прогрессивный рок",
+    "psychedelic": "Психоделическая музыка",
+    "psychedelic rock": "Психоделический рок",
+    "psytrance": "Псайтранс",
+    "punk": "Панк",
+    "punk rock": "Панк-рок",
+    "r&b": "Ритм-н-блюз",
+    "rap": "Рэп",
+    "reggae": "Регги",
+    "reggaeton": "Реггетон",
+    "rock": "Рок",
+    "rock & roll": "Рок-н-ролл",
+    "rock and roll": "Рок-н-ролл",
+    "ska": "Ска",
+    "shoegaze": "Шугейз",
+    "singer-songwriter": "Авторская песня",
+    "soul": "Соул",
+    "soundtrack": "Саундтрек",
+    "spoken word": "Разговорный жанр",
+    "surf": "Сёрф-рок",
+    "swing": "Свинг",
+    "synth-pop": "Синти-поп",
+    "synthpop": "Синти-поп",
+    "tech house": "Тек-хаус",
+    "techno": "Техно",
+    "trance": "Транс",
+    "trap": "Трэп",
+    "trip-hop": "Трип-хоп",
+    "vocal": "Вокальная музыка",
+    "world": "Музыка народов мира",
 }
 
 
-def configured_music_folder(settings: dict) -> Optional[Path]:
-    """Return None for an unset folder; Path('') would incorrectly mean the current directory."""
-    raw_path = str(settings.get("music_folder") or "").strip()
-    if not raw_path:
-        return None
-    try:
-        return Path(raw_path).expanduser()
-    except (OSError, ValueError):
-        return None
+def genre_display_name(value: str) -> str:
+    """Return a Russian label for known genres; preserve unknown/custom tag values."""
+    raw = str(value or "").strip()
+    if not raw:
+        return "Разное"
+    normalized = " ".join(raw.casefold().replace("_", " ").split())
+    return GENRE_TRANSLATIONS.get(normalized, raw)
+
+
+def genre_display_options(genres: list[str]) -> list[tuple[str, tuple[str, ...]]]:
+    """Group original genre tags by displayed label for an unambiguous UI filter."""
+    groups: dict[str, list[str]] = {}
+    for value in genres:
+        raw = str(value or "").strip()
+        if not raw:
+            continue
+        label = genre_display_name(raw)
+        groups.setdefault(label, []).append(raw)
+    return [
+        (label, tuple(sorted(set(values), key=str.casefold)))
+        for label, values in sorted(groups.items(), key=lambda item: item[0].casefold())
+    ]
+
+
+def db_connect() -> sqlite3.Connection:
+    return database.db_connect(DB_PATH)
+
+
+def ensure_database_schema() -> None:
+    database.ensure_database_schema(DB_PATH)
 
 
 def load_settings() -> dict:
-    result = dict(DEFAULT_SETTINGS)
-    if not SETTINGS_PATH.exists():
-        return result
-    try:
-        data = json.loads(SETTINGS_PATH.read_text(encoding="utf-8"))
-        if isinstance(data, dict):
-            result.update(data)
-    except (OSError, ValueError, TypeError):
-        pass
-    return result
+    return profile_settings.load_settings(SETTINGS_PATH)
 
 
 def save_settings(data: dict) -> None:
-    temp = SETTINGS_PATH.with_suffix(".tmp")
-    temp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
-    temp.replace(SETTINGS_PATH)
+    profile_settings.save_settings(SETTINGS_PATH, data)
+
+
+fetch_all_tracks = partial(library.fetch_all_tracks, db_connect)
+search_tracks = partial(library.search_tracks, db_connect)
+fetch_genres = partial(library.fetch_genres, db_connect)
+fetch_albums = partial(library.fetch_albums, db_connect)
+fetch_album_info = partial(library.fetch_album_info, db_connect)
+fetch_album_tracks = partial(library.fetch_album_tracks, db_connect)
+fetch_favorite_tracks = partial(library.fetch_favorite_tracks, db_connect)
+set_favorite = partial(library.set_favorite, db_connect)
+ListeningSessionWriter = partial(listening.ListeningSessionWriter, db_connect)
+start_listening_session = partial(listening.start_listening_session, db_connect)
+update_listening_session = partial(listening.update_listening_session, db_connect)
+fetch_listening_summary = partial(listening.fetch_listening_summary, db_connect)
+fetch_listening_view = partial(listening.fetch_listening_view, db_connect)
+fetch_artist_track_history = partial(listening.fetch_artist_track_history, db_connect)
 
 
 def _desktop_path() -> Path:
@@ -173,50 +320,26 @@ def _desktop_path() -> Path:
 
 
 def _create_runtime_icon() -> Path:
-    """Создаёт локальную .ico, если её нет рядом с приложением."""
-    if ICON_PATH.exists() and ICON_PATH.stat().st_size > 100:
-        return ICON_PATH
+    """Install the current bundled brand icon, replacing stale cached copies."""
+    candidates = []
+    if getattr(sys, "frozen", False):
+        candidates.append(Path(sys.executable).resolve().parent / "local_music.ico")
+    candidates.append(Path(__file__).resolve().parent / "local_music.ico")
+    for source in candidates:
+        try:
+            if source.is_file() and source.stat().st_size > 100:
+                shutil.copy2(source, ICON_PATH)
+                return ICON_PATH
+        except OSError:
+            continue
+    # Fall back to an existing cached icon only when the package/source icon
+    # cannot be found, e.g. a legacy installation missing its icon resource.
     try:
-        from PIL import Image, ImageDraw
-
-        sizes = [16, 24, 32, 48, 64, 128, 256]
-        images = []
-        for size in sizes:
-            image = Image.new("RGBA", (size, size), (10, 10, 12, 255))
-            draw = ImageDraw.Draw(image)
-            pad = max(1, size // 10)
-            draw.rounded_rectangle(
-                (pad, pad, size - pad - 1, size - pad - 1),
-                radius=max(2, size // 5),
-                fill=(255, 221, 0, 255),
-            )
-            stem_w = max(2, size // 9)
-            x = int(size * 0.49)
-            y = int(size * 0.28)
-            draw.rectangle((x, y, x + stem_w, int(size * 0.69)), fill=(18, 18, 20, 255))
-            draw.ellipse(
-                (int(size * 0.28), int(size * 0.59), int(size * 0.49), int(size * 0.78)),
-                fill=(18, 18, 20, 255),
-            )
-            draw.line(
-                (x + stem_w, y, int(size * 0.70), int(size * 0.46)),
-                fill=(18, 18, 20, 255),
-                width=max(2, size // 12),
-            )
-            draw.ellipse(
-                (int(size * 0.57), int(size * 0.40), int(size * 0.78), int(size * 0.59)),
-                fill=(18, 18, 20, 255),
-            )
-            images.append(image)
-        images[0].save(
-            ICON_PATH,
-            format="ICO",
-            sizes=[(s, s) for s in sizes],
-            append_images=images[1:],
-        )
-    except Exception:
-        return Path("")
-    return ICON_PATH
+        if ICON_PATH.is_file() and ICON_PATH.stat().st_size > 100:
+            return ICON_PATH
+    except OSError:
+        pass
+    return Path("")
 
 
 def create_desktop_shortcut_async() -> None:
@@ -229,6 +352,8 @@ def create_desktop_shortcut_async() -> None:
     """
     if os.name != "nt" or not getattr(sys, "frozen", False):
         return
+    if os.environ.get("LOCALMUSIC_PROFILE_DIR") or Path(sys.executable).with_name("INSTALL_INFO.json").is_file():
+        return
 
     def worker() -> None:
         try:
@@ -237,7 +362,7 @@ def create_desktop_shortcut_async() -> None:
                 "preview" in executable.stem.casefold()
                 or "preview" in executable.parent.name.casefold()
             )
-            shortcut_name = "Local Music Preview.lnk" if is_preview else "Local Music.lnk"
+            shortcut_name = "Music Local Preview.lnk" if is_preview else "Music Local.lnk"
             desktop = _desktop_path()
             desktop.mkdir(parents=True, exist_ok=True)
             shortcut = desktop / shortcut_name
@@ -247,9 +372,9 @@ def create_desktop_shortcut_async() -> None:
             working_dir = str(executable.parent)
             icon_location = str(icon) if icon else target
             description = (
-                "Локальный музыкальный плеер Local Music — тестовая сборка"
+                f"Локальный музыкальный плеер {APP_NAME} — тестовая сборка"
                 if is_preview
-                else "Локальный музыкальный плеер Local Music"
+                else f"Локальный музыкальный плеер {APP_NAME}"
             )
 
             ps = f"""
@@ -292,50 +417,12 @@ try {{
 # ============================================================================
 
 
-def _candidate_vlc_dirs() -> list[Path]:
-    candidates: list[Path] = []
-    if getattr(sys, "frozen", False):
-        exe_dir = Path(sys.executable).resolve().parent
-        candidates.extend([exe_dir / "vlc", exe_dir])
-    else:
-        here = Path(__file__).resolve().parent
-        candidates.append(here / "vlc")
-
-    candidates.extend(
-        [
-            Path(r"C:\Program Files\VideoLAN\VLC"),
-            Path(r"C:\Program Files (x86)\VideoLAN\VLC"),
-        ]
-    )
-    return candidates
-
-
-VLC_DIR = None
-for _dir in _candidate_vlc_dirs():
-    if (_dir / "libvlc.dll").exists():
-        VLC_DIR = _dir
-        try:
-            os.add_dll_directory(str(_dir))
-        except (AttributeError, OSError):
-            pass
-        os.environ["PATH"] = str(_dir) + os.pathsep + os.environ.get("PATH", "")
-        plugins = _dir / "plugins"
-        if plugins.exists():
-            os.environ["VLC_PLUGIN_PATH"] = str(plugins)
-        break
-
-try:
-    import vlc
-except Exception as exc:  # pragma: no cover - зависит от машины
-    vlc = None
-    VLC_IMPORT_ERROR = exc
-else:
-    VLC_IMPORT_ERROR = None
-
 from mutagen.mp3 import MP3
 from mutagen.mp4 import MP4
 
 from PyQt6.QtCore import (
+    QCoreApplication,
+    QEvent,
     Qt,
     QObject,
     QRunnable,
@@ -353,6 +440,7 @@ from PyQt6.QtGui import (
     QFont,
     QFontMetrics,
     QCursor,
+    QIcon,
     QPixmap,
     QImage,
     QPainter,
@@ -360,6 +448,7 @@ from PyQt6.QtGui import (
     QColor,
     QLinearGradient,
     QBrush,
+    QPen,
 )
 from PyQt6.QtWidgets import (
     QApplication,
@@ -379,6 +468,7 @@ from PyQt6.QtWidgets import (
     QSizePolicy,
     QMessageBox,
     QLineEdit,
+    QInputDialog,
     QComboBox,
     QStackedWidget,
     QAbstractItemView,
@@ -403,501 +493,6 @@ from PIL import Image, ImageOps
 # БАЗА ДАННЫХ
 # ============================================================================
 
-SCHEMA_SQL = """
-CREATE TABLE IF NOT EXISTS albums (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    artist TEXT NOT NULL,
-    album_name TEXT NOT NULL,
-    year INTEGER DEFAULT NULL,
-    cover_path TEXT DEFAULT NULL,
-    UNIQUE(artist, album_name)
-);
-
-CREATE TABLE IF NOT EXISTS tracks (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    album_id INTEGER,
-    track_name TEXT NOT NULL,
-    genre TEXT DEFAULT 'Разное',
-    file_path TEXT NOT NULL UNIQUE,
-    relative_path TEXT DEFAULT NULL,
-    duration_ms INTEGER DEFAULT 0,
-    file_size INTEGER DEFAULT 0,
-    mtime REAL DEFAULT 0,
-    favorite INTEGER DEFAULT 0,
-    FOREIGN KEY(album_id) REFERENCES albums(id) ON DELETE CASCADE
-);
-
-CREATE TABLE IF NOT EXISTS listening_sessions (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    track_key TEXT NOT NULL,
-    track_name TEXT NOT NULL,
-    artist TEXT NOT NULL,
-    album TEXT NOT NULL,
-    file_path TEXT NOT NULL DEFAULT '',
-    started_at REAL NOT NULL,
-    ended_at REAL DEFAULT NULL,
-    listened_ms INTEGER NOT NULL DEFAULT 0,
-    completed INTEGER NOT NULL DEFAULT 0
-);
-CREATE INDEX IF NOT EXISTS idx_listening_started ON listening_sessions(started_at);
-CREATE INDEX IF NOT EXISTS idx_listening_track ON listening_sessions(track_key);
-CREATE INDEX IF NOT EXISTS idx_listening_artist ON listening_sessions(artist);
-CREATE INDEX IF NOT EXISTS idx_listening_album ON listening_sessions(artist, album);
-
-"""
-
-
-def db_connect() -> sqlite3.Connection:
-    conn = sqlite3.connect(DB_PATH, timeout=20)
-    conn.execute("PRAGMA foreign_keys = ON")
-    # Journal mode is persistent for the database and is set during schema
-    # initialization. Reissuing PRAGMA journal_mode=WAL on every read connection
-    # can contend with a concurrent scanner transaction.
-    conn.execute("PRAGMA synchronous = NORMAL")
-    conn.create_function(
-        "CASEFOLD",
-        1,
-        lambda value: value.casefold() if isinstance(value, str) else value,
-    )
-    return conn
-
-
-def ensure_database_schema() -> None:
-    DB_PATH.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(DB_PATH, timeout=20)
-    try:
-        conn.execute("PRAGMA foreign_keys = ON")
-        current_journal = conn.execute("PRAGMA journal_mode").fetchone()
-        if not current_journal or str(current_journal[0]).lower() != "wal":
-            conn.execute("PRAGMA journal_mode = WAL")
-        conn.execute("PRAGMA synchronous = NORMAL")
-        conn.executescript(SCHEMA_SQL)
-        track_cols = {row[1] for row in conn.execute("PRAGMA table_info(tracks)")}
-        album_cols = {row[1] for row in conn.execute("PRAGMA table_info(albums)")}
-
-        additions_tracks = {
-            "relative_path": "TEXT DEFAULT NULL",
-            "duration_ms": "INTEGER DEFAULT 0",
-            "file_size": "INTEGER DEFAULT 0",
-            "mtime": "REAL DEFAULT 0",
-            "favorite": "INTEGER DEFAULT 0",
-        }
-        additions_albums = {"cover_path": "TEXT DEFAULT NULL"}
-
-        for column, definition in additions_tracks.items():
-            if column not in track_cols:
-                conn.execute(f"ALTER TABLE tracks ADD COLUMN {column} {definition}")
-        for column, definition in additions_albums.items():
-            if column not in album_cols:
-                conn.execute(f"ALTER TABLE albums ADD COLUMN {column} {definition}")
-
-        # Indexes must be created only after ALTER TABLE has added newer columns.
-        # The previous ordering failed on databases created by older player builds.
-        conn.execute("CREATE INDEX IF NOT EXISTS idx_tracks_name ON tracks(track_name)")
-        conn.execute("CREATE INDEX IF NOT EXISTS idx_tracks_genre ON tracks(genre)")
-        conn.execute("CREATE INDEX IF NOT EXISTS idx_tracks_album ON tracks(album_id)")
-        conn.execute("CREATE INDEX IF NOT EXISTS idx_tracks_duration ON tracks(duration_ms)")
-        conn.execute("CREATE INDEX IF NOT EXISTS idx_tracks_relative_path ON tracks(relative_path)")
-        conn.execute("CREATE INDEX IF NOT EXISTS idx_albums_artist ON albums(artist)")
-        conn.execute("CREATE INDEX IF NOT EXISTS idx_albums_name ON albums(album_name)")
-        conn.commit()
-    finally:
-        conn.close()
-
-
-def migrate_relative_paths(music_folder: Path) -> None:
-    """Однократно переводит старые абсолютные пути в относительные."""
-    if not music_folder or not music_folder.exists():
-        return
-    conn = db_connect()
-    try:
-        rows = conn.execute(
-            "SELECT id, file_path FROM tracks WHERE relative_path IS NULL OR relative_path = ''"
-        ).fetchall()
-        changed = 0
-        root = music_folder.resolve()
-        for track_id, file_path in rows:
-            if not file_path:
-                continue
-            try:
-                rel = Path(str(file_path)).resolve().relative_to(root).as_posix()
-            except (OSError, ValueError):
-                continue
-            conn.execute("UPDATE tracks SET relative_path=? WHERE id=?", (rel, track_id))
-            changed += 1
-            if changed % 500 == 0:
-                conn.commit()
-        conn.commit()
-    finally:
-        conn.close()
-
-
-def clear_database(conn: sqlite3.Connection) -> None:
-    conn.execute("DELETE FROM tracks")
-    conn.execute("DELETE FROM albums")
-    conn.commit()
-
-
-def safe_text(value, fallback="—") -> str:
-    if value is None:
-        return fallback
-    text = str(value).strip()
-    return text if text else fallback
-
-
-def format_ms(milliseconds: int | None) -> str:
-    total = max(0, int(milliseconds or 0)) // 1000
-    hours, rem = divmod(total, 3600)
-    minutes, seconds = divmod(rem, 60)
-    if hours:
-        return f"{hours:02d}:{minutes:02d}:{seconds:02d}"
-    return f"{minutes:02d}:{seconds:02d}"
-
-
-def format_bytes(size: int | None) -> str:
-    value = max(0, int(size or 0))
-    units = ["Б", "КБ", "МБ", "ГБ"]
-    unit = units[0]
-    for unit in units:
-        if value < 1024 or unit == units[-1]:
-            break
-        value /= 1024
-    if unit == "Б":
-        return f"{int(value)} {unit}"
-    return f"{value:.1f} {unit}"
-
-
-def format_listening_ms(milliseconds: int | None) -> str:
-    """Compact human-readable lifetime listening time."""
-    total_minutes = max(0, int(milliseconds or 0)) // 60_000
-    if total_minutes == 0:
-        return "—" if not milliseconds else "< 1 мин"
-    hours, minutes = divmod(total_minutes, 60)
-    if hours:
-        return f"{hours} ч {minutes:02d} мин" if minutes else f"{hours} ч"
-    return f"{minutes} мин"
-
-
-def start_listening_session(track: dict) -> Optional[int]:
-    """Persist a playback session immediately, so history survives a crash."""
-    file_path = str(track.get("file_path") or "")
-    if not file_path:
-        return None
-    started_at = time.time()
-    conn = db_connect()
-    try:
-        cursor = conn.execute(
-            """INSERT INTO listening_sessions
-               (track_key, track_name, artist, album, file_path, started_at, listened_ms, completed)
-               VALUES (?, ?, ?, ?, ?, ?, 0, 0)""",
-            (
-                file_path,
-                safe_text(track.get("track_name"), "Неизвестный трек"),
-                safe_text(track.get("artist"), "Неизвестный исполнитель"),
-                safe_text(track.get("album"), "Без названия"),
-                file_path,
-                started_at,
-            ),
-        )
-        conn.commit()
-        return int(cursor.lastrowid)
-    finally:
-        conn.close()
-
-
-def update_listening_session(
-    session_id: Optional[int],
-    listened_ms: int,
-    *,
-    finished: bool = False,
-    completed: bool = False,
-) -> None:
-    if not session_id:
-        return
-    conn = db_connect()
-    try:
-        if finished:
-            conn.execute(
-                """UPDATE listening_sessions
-                   SET listened_ms=?, ended_at=?, completed=?
-                   WHERE id=?""",
-                (max(0, int(listened_ms)), time.time(), int(bool(completed)), session_id),
-            )
-        else:
-            conn.execute(
-                "UPDATE listening_sessions SET listened_ms=? WHERE id=?",
-                (max(0, int(listened_ms)), session_id),
-            )
-        conn.commit()
-    finally:
-        conn.close()
-
-
-class ListeningSessionWriterSignals(QObject):
-    started = pyqtSignal(int, object, str)
-    error = pyqtSignal(int, str)
-
-
-class ListeningSessionWriter:
-    """Serialize listening-history writes outside the GUI thread.
-
-    The background scanner may hold SQLite's single writer lock while indexing
-    changed media. Playback must not wait for that lock on the Qt event thread.
-    Commands are ordered so start/update/finish operations for a session cannot
-    race each other.
-    """
-
-    def __init__(self):
-        self.signals = ListeningSessionWriterSignals()
-        self._commands = queue.Queue()
-        self._pending = 0
-        self._pending_condition = threading.Condition()
-        self._thread = threading.Thread(
-            target=self._run,
-            name="ListeningSessionWriter",
-            daemon=True,
-        )
-        self._thread.start()
-
-    def _enqueue(self, command) -> None:
-        with self._pending_condition:
-            self._pending += 1
-        self._commands.put(command)
-
-    def start_session(self, generation: int, track: dict) -> None:
-        self._enqueue(("start", int(generation), dict(track)))
-
-    def update_session(self, generation: int, listened_ms: int) -> None:
-        self._enqueue(("update", int(generation), max(0, int(listened_ms))))
-
-    def finish_session(
-        self, generation: int, listened_ms: int, *, completed: bool = False
-    ) -> None:
-        self._enqueue(
-            ("finish", int(generation), max(0, int(listened_ms)), bool(completed))
-        )
-
-    def wait_for_idle(self, timeout: float = 0.5) -> bool:
-        deadline = time.monotonic() + max(0.0, float(timeout))
-        with self._pending_condition:
-            while self._pending:
-                remaining = deadline - time.monotonic()
-                if remaining <= 0:
-                    return False
-                self._pending_condition.wait(remaining)
-            return True
-
-    def shutdown(self) -> None:
-        self._commands.put(None)
-
-    @staticmethod
-    def _with_locked_retry(operation):
-        for attempt in range(3):
-            try:
-                return operation()
-            except sqlite3.OperationalError as exc:
-                if "locked" not in str(exc).casefold() or attempt == 2:
-                    raise
-                time.sleep(0.25 * (attempt + 1))
-
-    def _run(self) -> None:
-        sessions: dict[int, Optional[int]] = {}
-        while True:
-            command = self._commands.get()
-            if command is None:
-                self._commands.task_done()
-                return
-
-            kind, generation, *args = command
-            try:
-                if kind == "start":
-                    session_id = self._with_locked_retry(
-                        lambda: start_listening_session(args[0])
-                    )
-                    sessions[generation] = session_id
-                    self.signals.started.emit(generation, session_id, "")
-                elif kind == "update":
-                    session_id = sessions.get(generation)
-                    if session_id:
-                        self._with_locked_retry(
-                            lambda: update_listening_session(session_id, args[0])
-                        )
-                elif kind == "finish":
-                    session_id = sessions.get(generation)
-                    if session_id:
-                        self._with_locked_retry(
-                            lambda: update_listening_session(
-                                session_id,
-                                args[0],
-                                finished=True,
-                                completed=args[1],
-                            )
-                        )
-                    sessions.pop(generation, None)
-            except Exception as exc:
-                if kind == "start":
-                    sessions[generation] = None
-                    self.signals.started.emit(generation, None, str(exc))
-                else:
-                    self.signals.error.emit(generation, f"{kind}: {exc}")
-            finally:
-                with self._pending_condition:
-                    self._pending -= 1
-                    self._pending_condition.notify_all()
-                self._commands.task_done()
-
-
-def fetch_listening_summary() -> dict:
-    conn = db_connect()
-    try:
-        row = conn.execute(
-            """SELECT COALESCE(SUM(listened_ms), 0),
-                      COUNT(*),
-                      COUNT(DISTINCT track_key),
-                      MAX(started_at)
-               FROM listening_sessions"""
-        ).fetchone()
-    finally:
-        conn.close()
-    row = row or (0, 0, 0, None)
-    return {
-        "listened_ms": int(row[0] or 0),
-        "sessions": int(row[1] or 0),
-        "tracks": int(row[2] or 0),
-        "last_played": row[3],
-    }
-
-
-def fetch_listening_view(mode: str, limit: int = 500) -> list[dict]:
-    conn = db_connect()
-    try:
-        if mode == "История":
-            # One row per track, not per listening session.
-            rows = conn.execute(
-                """SELECT MAX(track_name), MAX(artist), MAX(album), track_key,
-                          COUNT(*) AS sessions, SUM(listened_ms) AS total_ms,
-                          MAX(started_at), MAX(completed)
-                   FROM listening_sessions
-                   GROUP BY track_key
-                   ORDER BY MAX(started_at) DESC, SUM(listened_ms) DESC LIMIT ?""",
-                (int(limit),),
-            ).fetchall()
-            return [
-                {"title": safe_text(r[0], "Неизвестный трек"),
-                 "artist": safe_text(r[1], "Неизвестный исполнитель"),
-                 "album": safe_text(r[2], "Без названия"),
-                 "file_path": str(r[3] or ""),
-                 "sessions": int(r[4] or 0), "listened_ms": int(r[5] or 0),
-                 "last_played": r[6], "completed": bool(r[7])}
-                for r in rows
-            ]
-
-        if mode == "Исполнители":
-            # Recency determines artist order; lifetime totals remain visible.
-            rows = conn.execute(
-                """SELECT MAX(artist), COUNT(DISTINCT track_key),
-                          SUM(listened_ms), MAX(started_at), COUNT(*)
-                   FROM listening_sessions
-                   GROUP BY artist COLLATE NOCASE
-                   ORDER BY MAX(started_at) DESC, SUM(listened_ms) DESC,
-                            MAX(artist) COLLATE NOCASE LIMIT ?""",
-                (int(limit),),
-            ).fetchall()
-            return [
-                {"title": safe_text(r[0], "Неизвестный исполнитель"),
-                 "artist": "",
-                 "album": f"{int(r[1] or 0)} треков · {int(r[4] or 0)} сессий",
-                 "track_count": int(r[1] or 0), "sessions": int(r[4] or 0),
-                 "listened_ms": int(r[2] or 0), "last_played": r[3],
-                 "file_path": ""}
-                for r in rows
-            ]
-
-        if mode == "Альбомы":
-            rows = conn.execute(
-                """SELECT album, artist, COUNT(DISTINCT track_key),
-                          SUM(listened_ms), MAX(started_at)
-                   FROM listening_sessions
-                   GROUP BY artist COLLATE NOCASE, album COLLATE NOCASE
-                   ORDER BY SUM(listened_ms) DESC, album COLLATE NOCASE LIMIT ?""",
-                (int(limit),),
-            ).fetchall()
-            return [
-                {"title": safe_text(r[0], "Без названия"),
-                 "artist": safe_text(r[1], "Неизвестный исполнитель"),
-                 "album": f"{int(r[2] or 0)} треков",
-                 "track_count": int(r[2] or 0),
-                 "listened_ms": int(r[3] or 0), "last_played": r[4]}
-                for r in rows
-            ]
-
-        rows = conn.execute(
-            """SELECT MAX(track_name), MAX(artist), MAX(album), track_key,
-                      COUNT(*) AS sessions, SUM(listened_ms) AS total_ms,
-                      MAX(started_at)
-               FROM listening_sessions
-               GROUP BY track_key
-               ORDER BY SUM(listened_ms) DESC, MAX(started_at) DESC LIMIT ?""",
-            (int(limit),),
-        ).fetchall()
-        return [
-            {"title": safe_text(r[0], "Неизвестный трек"),
-             "artist": safe_text(r[1], "Неизвестный исполнитель"),
-             "album": safe_text(r[2], "Без названия"),
-             "file_path": str(r[3] or ""),
-             "sessions": int(r[4] or 0), "listened_ms": int(r[5] or 0),
-             "last_played": r[6]}
-            for r in rows
-        ]
-    finally:
-        conn.close()
-
-
-def fetch_artist_track_history(artist: str, limit: int = 500) -> list[dict]:
-    """Return unique tracks for an artist, ranked by cumulative listening time."""
-    conn = db_connect()
-    try:
-        rows = conn.execute(
-            """SELECT MAX(track_name), MAX(artist), MAX(album), track_key,
-                      COUNT(*) AS sessions, SUM(listened_ms) AS total_ms,
-                      MAX(started_at)
-               FROM listening_sessions
-               WHERE artist = ? COLLATE NOCASE
-               GROUP BY track_key
-               ORDER BY COUNT(*) DESC, SUM(listened_ms) DESC, MAX(started_at) DESC,
-                        MAX(track_name) COLLATE NOCASE LIMIT ?""",
-            (str(artist), int(limit)),
-        ).fetchall()
-    finally:
-        conn.close()
-    return [
-        {"title": safe_text(r[0], "Неизвестный трек"),
-         "artist": safe_text(r[1], "Неизвестный исполнитель"),
-         "album": safe_text(r[2], "Без названия"),
-         "file_path": str(r[3] or ""),
-         "sessions": int(r[4] or 0), "listened_ms": int(r[5] or 0),
-         "last_played": r[6]}
-        for r in rows
-    ]
-
-
-def resolve_track_path(track: dict, music_folder: Path) -> str:
-    relative = track.get("relative_path")
-    if relative:
-        try:
-            return str((music_folder / Path(relative)).resolve())
-        except (OSError, ValueError):
-            pass
-    path = str(track.get("file_path") or "")
-    return path
-
-
-def relative_path_for(path: Path, music_folder: Path) -> str:
-    try:
-        return path.resolve().relative_to(music_folder.resolve()).as_posix()
-    except (OSError, ValueError):
-        return path.name
-
 
 # ============================================================================
 # ОБЛОЖКИ
@@ -914,7 +509,13 @@ def save_cover_bytes(data: Optional[bytes]) -> Optional[str]:
     digest = _cover_hash(data)
     output = COVER_CACHE_DIR / f"{digest}.jpg"
     if output.exists() and output.stat().st_size > 100:
-        return str(output)
+        try:
+            with Image.open(output) as cached:
+                cached.verify()
+            return str(output)
+        except Exception:
+            # Rebuild damaged cache entries from the original embedded bytes.
+            pass
     temp = output.with_name(f"{output.stem}.{threading.get_ident()}.tmp")
     try:
         from io import BytesIO
@@ -929,13 +530,27 @@ def save_cover_bytes(data: Optional[bytes]) -> Optional[str]:
             image.save(temp, format="JPEG", quality=92, optimize=True)
         temp.replace(output)
         return str(output)
-    except Exception:
+    except Exception as exc:
+        _artwork_log(f"save image failed | {digest} | {type(exc).__name__}: {exc}")
         try:
             if temp.exists():
                 temp.unlink()
         except OSError:
             pass
         return None
+
+
+def is_valid_cover_file(path: Optional[str]) -> bool:
+    """Check that a cached/album artwork path contains a decodable image."""
+    if not path:
+        return False
+    try:
+        with Image.open(path) as image:
+            image.verify()
+        return True
+    except Exception as exc:
+        _artwork_log(f"invalid cover file | {path} | {type(exc).__name__}: {exc}")
+        return False
 
 
 def find_folder_cover_path(folder: Path) -> Optional[Path]:
@@ -988,15 +603,86 @@ def find_folder_cover_bytes(folder: Path) -> Optional[bytes]:
         return None
 
 
+def _artwork_log(message: str) -> None:
+    """Best-effort local diagnostics for artwork extraction/display failures."""
+    try:
+        log_path = APP_DIR / "artwork.log"
+        with open(log_path, "a", encoding="utf-8") as log:
+            log.write(f"{datetime.now().isoformat(timespec='seconds')} | {message}\n")
+    except OSError:
+        pass
+
+
+def _picture_payload(value) -> Optional[bytes]:
+    """Accept Mutagen picture objects, APIC frames, and raw bytes."""
+    if value is None:
+        return None
+    data = getattr(value, "data", None)
+    if data is not None:
+        try:
+            payload = bytes(data)
+            return payload if payload else None
+        except (TypeError, ValueError):
+            return None
+    try:
+        payload = bytes(value)
+        return payload if payload else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _valid_picture_payload(payload: Optional[bytes]) -> bool:
+    if not payload:
+        return False
+    try:
+        from io import BytesIO
+        with Image.open(BytesIO(payload)) as image:
+            image.verify()
+        return True
+    except Exception:
+        return False
+
+
+def _front_cover_first(pictures) -> Optional[bytes]:
+    if not pictures:
+        return None
+    items = list(pictures)
+    front = [item for item in items if getattr(item, "type", None) == 3]
+    # Avoid duplicate validation but keep front-cover priority.
+    ordered = front + [item for item in items if item not in front]
+    for item in ordered:
+        payload = _picture_payload(item)
+        if _valid_picture_payload(payload):
+            return payload
+    return None
+
+
+def _decode_tag_picture(value) -> Optional[bytes]:
+    if value is None:
+        return None
+    try:
+        raw = value.encode("ascii") if isinstance(value, str) else bytes(value)
+        if _valid_picture_payload(raw):
+            return raw
+        decoded = base64.b64decode(raw, validate=False)
+        return decoded if _valid_picture_payload(decoded) else None
+    except Exception:
+        return None
+
+
 def extract_embedded_cover(path: str, audio_obj=None) -> Optional[bytes]:
-    """Извлекает обложку по запросу, а не при чтении метаданных каждого трека."""
+    """Read embedded cover art from common Mutagen tag formats.
+
+    Front-cover images are preferred where the format marks picture type.
+    Failures are recorded in the app-local artwork diagnostic log.
+    """
     try:
         extension = Path(path).suffix.lower()
         audio = audio_obj
         if audio is None:
             if extension == ".mp3":
                 audio = MP3(path)
-            elif extension == ".m4a":
+            elif extension in {".m4a", ".mp4"}:
                 audio = MP4(path)
             else:
                 audio = MutagenFile(path, easy=False)
@@ -1004,60 +690,63 @@ def extract_embedded_cover(path: str, audio_obj=None) -> Optional[bytes]:
         if audio is None:
             return None
 
-        if extension == ".mp3":
-            tags = getattr(audio, "tags", None)
-            if tags:
-                frames = tags.getall("APIC")
-                if frames:
-                    return bytes(frames[0].data)
-
-        elif extension == ".m4a":
-            tags = getattr(audio, "tags", None)
-            if tags:
-                covers = tags.get("covr")
-                if covers:
-                    return bytes(covers[0])
-
-        pictures = getattr(audio, "pictures", None)
-        if pictures:
-            return bytes(pictures[0].data)
-
         tags = getattr(audio, "tags", None)
+
+        # MP4/M4A stores images as MP4Cover objects in the covr tag.
+        if extension in {".m4a", ".mp4"} and tags:
+            covers = tags.get("covr") or []
+            for cover in covers:
+                payload = _picture_payload(cover)
+                if _valid_picture_payload(payload):
+                    return payload
+
+        # ID3: prefer front-cover APIC (type 3), not arbitrary attached pictures.
+        if tags is not None and hasattr(tags, "getall"):
+            apic_frames = tags.getall("APIC")
+            payload = _front_cover_first(apic_frames)
+            if payload:
+                return payload
+
+        # FLAC, Ogg FLAC, WavPack, and other Mutagen formats expose pictures.
+        payload = _front_cover_first(getattr(audio, "pictures", None))
+        if payload:
+            return payload
+
         if tags:
-            # ID3-like frames (used by several formats).
-            if hasattr(tags, "getall"):
-                frames = tags.getall("APIC")
-                if frames:
-                    return bytes(frames[0].data)
+            # Vorbis/Opus/FLAC picture blocks, including key-case variants.
+            for key in ("metadata_block_picture", "METADATA_BLOCK_PICTURE"):
+                picture_values = tags.get(key) if hasattr(tags, "get") else None
+                if picture_values:
+                    values = picture_values if isinstance(picture_values, (list, tuple)) else [picture_values]
+                    from mutagen.flac import Picture
 
-            # FLAC/Ogg Vorbis commonly store a base64-encoded FLAC Picture block.
-            picture_values = tags.get("metadata_block_picture") if hasattr(tags, "get") else None
-            if picture_values:
-                values = picture_values if isinstance(picture_values, (list, tuple)) else [picture_values]
-                from mutagen.flac import Picture
+                    for value in values:
+                        encoded_picture = _decode_tag_picture(value)
+                        if not encoded_picture:
+                            continue
+                        try:
+                            picture = Picture(encoded_picture)
+                            payload = _picture_payload(picture)
+                            if _valid_picture_payload(payload):
+                                return payload
+                        except Exception:
+                            # Some libraries expose the raw image bytes instead of a FLAC
+                            # Picture block; accept those when they are valid image bytes.
+                            if _valid_picture_payload(encoded_picture):
+                                return encoded_picture
 
-                for value in values:
-                    try:
-                        encoded = value.encode("ascii") if isinstance(value, str) else bytes(value)
-                        picture = Picture(base64.b64decode(encoded))
-                        if picture.data:
-                            return bytes(picture.data)
-                    except Exception:
-                        continue
-
-            # Some Vorbis files use the simpler COVERART field.
-            cover_values = tags.get("coverart") if hasattr(tags, "get") else None
-            if cover_values:
-                value = cover_values[0] if isinstance(cover_values, (list, tuple)) else cover_values
-                try:
-                    encoded = value.encode("ascii") if isinstance(value, str) else bytes(value)
-                    return base64.b64decode(encoded)
-                except Exception:
-                    pass
-    except Exception:
-        return None
+            # Vorbis-style raw base64 COVERART.
+            for key in ("coverart", "COVERART", "cover_art", "COVER_ART"):
+                cover_values = tags.get(key) if hasattr(tags, "get") else None
+                if cover_values:
+                    values = cover_values if isinstance(cover_values, (list, tuple)) else [cover_values]
+                    for value in values:
+                        payload = _decode_tag_picture(value)
+                        if _valid_picture_payload(payload):
+                            return payload
+    except Exception as exc:
+        _artwork_log(f"extract failed | {path} | {type(exc).__name__}: {exc}")
     return None
-
 
 def resolve_track_cover_path(
     audio_path: str,
@@ -1070,7 +759,7 @@ def resolve_track_cover_path(
     This function is called only from a background cover task.
     """
     fallback = str(fallback_cover_path or "")
-    fallback = fallback if fallback and Path(fallback).is_file() else ""
+    fallback = fallback if is_valid_cover_file(fallback) else ""
     if not audio_path:
         return fallback or None
 
@@ -1095,7 +784,7 @@ def resolve_track_cover_path(
             sidecar = None
 
     identity = (
-        f"cover-resolver-v2|{os.path.normcase(str(source))}|"
+        f"cover-resolver-v3|{os.path.normcase(str(source))}|"
         f"{source_stat.st_size}|{source_stat.st_mtime_ns}|{sidecar_fingerprint}"
     )
     cache_key = hashlib.sha1(identity.encode("utf-8", "surrogatepass")).hexdigest()
@@ -1223,6 +912,8 @@ def load_qimage_from_cover(path: str, size: int) -> Optional[QImage]:
     if not path:
         return None
     try:
+        from io import BytesIO
+
         with Image.open(path) as source:
             source = ImageOps.exif_transpose(source).convert("RGBA")
             fitted = ImageOps.fit(
@@ -1231,17 +922,19 @@ def load_qimage_from_cover(path: str, size: int) -> Optional[QImage]:
                 method=Image.Resampling.LANCZOS,
                 centering=(0.5, 0.5),
             )
-            raw = fitted.tobytes("raw", "RGBA")
-            image = QImage(
-                raw,
-                fitted.width(),
-                fitted.height(),
-                fitted.width() * 4,
-                QImage.Format.Format_RGBA8888,
-            ).copy()
+            # Passing a temporary Python byte buffer to a QImage constructor can
+            # be fragile across Windows/PyQt builds. Decode a real PNG payload
+            # through Qt's own image plugin instead, then keep a detached copy.
+            png_buffer = BytesIO()
+            fitted.save(png_buffer, format="PNG")
+            image = QImage.fromData(png_buffer.getvalue(), "PNG")
+            if image.isNull():
+                raise ValueError("Qt failed to decode normalized PNG artwork")
+            image = image.copy()
         COVER_CACHE.put(path, size, image)
         return image
-    except Exception:
+    except Exception as exc:
+        _artwork_log(f"decode image failed | {path} | {type(exc).__name__}: {exc}")
         return None
 
 
@@ -1275,8 +968,8 @@ class WorkerSignals(QObject):
 class CoverTaskRegistry(QObject):
     """Retain QRunnable instances and their signals until Qt delivers results."""
 
-    def __init__(self):
-        super().__init__()
+    def __init__(self, parent):
+        super().__init__(parent)
         self._tasks: dict[int, QRunnable] = {}
 
     def start(self, task: QRunnable) -> None:
@@ -1284,13 +977,19 @@ class CoverTaskRegistry(QObject):
         task_id = id(task)
         self._tasks[task_id] = task
         task.signals.finished.connect(self._release)
-        QThreadPool.globalInstance().start(task)
+        QThreadPool.globalInstance().start(task, -1)
 
     def _release(self, task_id: object) -> None:
         self._tasks.pop(int(task_id), None)
 
 
-COVER_TASK_REGISTRY = CoverTaskRegistry()
+def cover_task_registry() -> CoverTaskRegistry:
+    app = QApplication.instance()
+    registry = getattr(app, "_local_music_cover_tasks", None)
+    if registry is None:
+        registry = CoverTaskRegistry(app)
+        app._local_music_cover_tasks = registry
+    return registry
 
 
 class CoverTask(QRunnable):
@@ -1337,8 +1036,16 @@ class TrackCoverTask(QRunnable):
         try:
             cover_path = resolve_track_cover_path(self.audio_path, self.fallback_path)
             image = load_qimage_from_cover(cover_path, self.size) if cover_path else None
+            if image is None or image.isNull():
+                _artwork_log(
+                    f"display resolve miss | {self.audio_path} | "
+                    f"fallback={self.fallback_path or ''} | resolved={cover_path or ''}"
+                )
             self.signals.ready.emit((self.token, image))
-        except Exception:
+        except Exception as exc:
+            _artwork_log(
+                f"display task failed | {self.audio_path} | {type(exc).__name__}: {exc}"
+            )
             try:
                 self.signals.ready.emit((self.token, None))
             except RuntimeError:
@@ -1348,6 +1055,8 @@ class TrackCoverTask(QRunnable):
 
 
 class AsyncCover(QLabel):
+    artwork_ready = pyqtSignal()
+
     def __init__(self, size: int, radius: int = 14, parent=None):
         super().__init__(parent)
         self.size_px = int(size)
@@ -1366,7 +1075,7 @@ class AsyncCover(QLabel):
             return
         task = CoverTask(path, self.size_px, self.token)
         task.signals.ready.connect(self._on_ready)
-        COVER_TASK_REGISTRY.start(task)
+        cover_task_registry().start(task)
 
     def load_track(self, audio_path: str, fallback_path: Optional[str] = None) -> None:
         """Load embedded per-track artwork asynchronously, with local fallbacks."""
@@ -1374,7 +1083,7 @@ class AsyncCover(QLabel):
         self.setPixmap(make_placeholder(self.size_px, self.radius))
         task = TrackCoverTask(audio_path, fallback_path, self.size_px, self.token)
         task.signals.ready.connect(self._on_ready)
-        COVER_TASK_REGISTRY.start(task)
+        cover_task_registry().start(task)
 
     def reset(self) -> None:
         self.token += 1
@@ -1383,9 +1092,11 @@ class AsyncCover(QLabel):
     def _on_ready(self, payload) -> None:
         try:
             token, image = payload
-            if token != self.token or image is None or image.isNull():
+            if token != self.token:
                 return
-            self.setPixmap(rounded_pixmap(image, self.size_px, self.radius))
+            if image is not None and not image.isNull():
+                self.setPixmap(rounded_pixmap(image, self.size_px, self.radius))
+            self.artwork_ready.emit()
         except RuntimeError:
             pass
 
@@ -1395,375 +1106,13 @@ class AsyncCover(QLabel):
 # ============================================================================
 
 
-class ScanSignals(QObject):
-    progress = pyqtSignal(int, int, str)
-    finished = pyqtSignal(int, int)
-    error = pyqtSignal(str)
-
-
-class ScanTask(QRunnable):
-    """Фоновая инкрементальная индексация: неизменившиеся треки не читаются повторно."""
-
+class ScanTask(scanning.ScanTask):
     def __init__(self, folder: Path):
-        super().__init__()
-        self.folder = folder.resolve()
-        self.signals = ScanSignals()
-        self.setAutoDelete(True)
-
-    @staticmethod
-    def _path_key(path) -> str:
-        return os.path.normcase(os.path.abspath(os.fspath(path)))
-
-    @staticmethod
-    def _is_inside_root(file_path: str, root: Path) -> bool:
-        try:
-            Path(file_path).resolve().relative_to(root.resolve())
-            return True
-        except (OSError, ValueError, RuntimeError):
-            return False
-
-    @staticmethod
-    def parse_media(path: Path) -> dict:
-        result = {
-            "artist": "Разные исполнители",
-            "album": path.parent.name or "Синглы",
-            "title": path.stem,
-            "genre": "Разное",
-            "year": None,
-            "duration_ms": 0,
-            "file_size": 0,
-            "mtime": 0.0,
-            "_audio": None,
-        }
-
-        try:
-            stat = path.stat()
-            result["file_size"] = int(stat.st_size)
-            result["mtime"] = float(stat.st_mtime)
-        except OSError:
-            pass
-
-        try:
-            ext = path.suffix.lower()
-            audio = None
-
-            if ext == ".mp3":
-                audio = MP3(str(path))
-                result["duration_ms"] = max(
-                    0,
-                    int(float(getattr(audio.info, "length", 0) or 0) * 1000),
-                )
-                tags = audio.tags
-                if tags:
-                    if tags.get("TPE1") and tags["TPE1"].text:
-                        result["artist"] = str(tags["TPE1"].text[0]).strip()
-                    if tags.get("TALB") and tags["TALB"].text:
-                        result["album"] = str(tags["TALB"].text[0]).strip()
-                    if tags.get("TIT2") and tags["TIT2"].text:
-                        result["title"] = str(tags["TIT2"].text[0]).strip()
-                    if tags.get("TCON") and tags["TCON"].text:
-                        result["genre"] = str(tags["TCON"].text[0]).strip()
-                    if tags.get("TDRC") and tags["TDRC"].text:
-                        raw = str(tags["TDRC"].text[0]).strip()
-                        if raw[:4].isdigit():
-                            result["year"] = int(raw[:4])
-
-            elif ext == ".m4a":
-                audio = MP4(str(path))
-                result["duration_ms"] = max(
-                    0,
-                    int(float(getattr(audio.info, "length", 0) or 0) * 1000),
-                )
-                tags = audio.tags
-                if tags:
-                    if tags.get("\xa9ART"):
-                        result["artist"] = str(tags["\xa9ART"][0]).strip()
-                    if tags.get("\xa9alb"):
-                        result["album"] = str(tags["\xa9alb"][0]).strip()
-                    if tags.get("\xa9nam"):
-                        result["title"] = str(tags["\xa9nam"][0]).strip()
-                    if tags.get("\xa9gen"):
-                        result["genre"] = str(tags["\xa9gen"][0]).strip()
-                    if tags.get("\xa9day"):
-                        raw = str(tags["\xa9day"][0]).strip()
-                        if raw[:4].isdigit():
-                            result["year"] = int(raw[:4])
-
-            else:
-                # Mutagen's easy tags cover FLAC, WAV, Ogg/Vorbis, Opus, WMA,
-                # APE and other supported formats without format-specific code.
-                audio = MutagenFile(str(path), easy=True)
-                if audio is not None:
-                    result["duration_ms"] = max(
-                        0,
-                        int(float(getattr(audio.info, "length", 0) or 0) * 1000),
-                    )
-                    tags = getattr(audio, "tags", None) or {}
-                    for tag_name, result_name in (
-                        ("artist", "artist"),
-                        ("album", "album"),
-                        ("title", "title"),
-                        ("genre", "genre"),
-                    ):
-                        values = tags.get(tag_name) if hasattr(tags, "get") else None
-                        if values:
-                            value = values[0] if isinstance(values, (list, tuple)) else values
-                            result[result_name] = str(value).strip()
-                    dates = tags.get("date") if hasattr(tags, "get") else None
-                    if dates:
-                        raw = dates[0] if isinstance(dates, (list, tuple)) else dates
-                        raw = str(raw).strip()
-                        if raw[:4].isdigit():
-                            result["year"] = int(raw[:4])
-
-            result["_audio"] = audio
-        except Exception:
-            # Битые/неподдерживаемые теги не должны ронять всё сканирование.
-            result["_audio"] = None
-
-        result["artist"] = safe_text(result["artist"], "Разные исполнители")
-        result["album"] = safe_text(result["album"], "Синглы")
-        result["title"] = safe_text(result["title"], path.stem)
-        result["genre"] = safe_text(result["genre"], "Разное")
-        return result
-
-    def run(self) -> None:
-        conn = None
-        try:
-            if not self.folder.is_dir():
-                raise FileNotFoundError(f"Музыкальная папка недоступна: {self.folder}")
-
-            ensure_database_schema()
-            # Legacy relative-path migration is done on this worker, never in
-            # the UI thread where a large SQLite index could delay first paint.
-            migrate_relative_paths(self.folder)
-
-            # Сначала перечисляем лёгкие пути файлов. Ошибка обхода отменяет
-            # сканирование до любых изменений БД, чтобы не потерять индекс.
-            walk_errors = []
-            files = []
-            for root, _dirs, names in os.walk(self.folder, onerror=walk_errors.append):
-                for name in names:
-                    path = Path(root) / name
-                    if path.suffix.lower() in AUDIO_EXTENSIONS:
-                        files.append(path)
-
-            if walk_errors:
-                first_error = walk_errors[0]
-                raise OSError(
-                    f"Не удалось полностью прочитать музыкальную папку: {first_error}"
-                )
-
-            files.sort(key=lambda item: str(item).casefold())
-            total = len(files)
-
-            conn = db_connect()
-            existing_rows = conn.execute(
-                "SELECT file_path, file_size, mtime FROM tracks"
-            ).fetchall()
-
-            # Если в БД уже есть треки из другой папки, это смена библиотеки:
-            # перестраиваем её в транзакции, сохраняя старый индекс до commit.
-            same_library = (
-                not existing_rows
-                or all(
-                    self._is_inside_root(str(row[0] or ""), self.folder)
-                    for row in existing_rows
-                )
-            )
-
-            existing_by_path = {}
-            if same_library:
-                for file_path, file_size, mtime in existing_rows:
-                    if not file_path:
-                        continue
-                    existing_by_path[self._path_key(file_path)] = {
-                        "file_path": str(file_path),
-                        "file_size": int(file_size or 0),
-                        "mtime": float(mtime or 0),
-                    }
-
-            conn.execute("BEGIN")
-            if not same_library:
-                conn.execute("DELETE FROM tracks")
-                conn.execute("DELETE FROM albums")
-                existing_by_path = {}
-
-            current_path_keys = set()
-            album_cache = {}
-            album_cover_cache = {}
-            folder_cover_cache = {}
-            successes = 0
-            failed = 0
-
-            for index, path in enumerate(files, start=1):
-                try:
-                    resolved_path = path.resolve()
-                except (OSError, RuntimeError):
-                    failed += 1
-                    continue
-
-                path_key = self._path_key(resolved_path)
-                current_path_keys.add(path_key)
-
-                try:
-                    stat = path.stat()
-                except OSError:
-                    # Оставляем старую запись нетронутой, если файл временно
-                    # недоступен: её нельзя считать удалённой.
-                    failed += 1
-                    continue
-
-                previous = existing_by_path.get(path_key)
-                unchanged = (
-                    previous is not None
-                    and previous["file_size"] == int(stat.st_size)
-                    and abs(previous["mtime"] - float(stat.st_mtime)) < 0.001
-                )
-
-                if unchanged:
-                    successes += 1
-                    if index == 1 or index % 40 == 0 or index == total:
-                        self.signals.progress.emit(index, total, path.stem)
-                    continue
-
-                meta = self.parse_media(path)
-                album_key = (meta["artist"], meta["album"])
-
-                if album_key not in album_cache:
-                    row = conn.execute(
-                        "SELECT id, year, cover_path FROM albums "
-                        "WHERE artist=? AND album_name=?",
-                        album_key,
-                    ).fetchone()
-
-                    if row:
-                        album_id = int(row[0])
-                        old_year = row[1]
-                        old_cover_path = str(row[2]) if row[2] else None
-                        if old_cover_path and not Path(old_cover_path).is_file():
-                            conn.execute(
-                                "UPDATE albums SET cover_path=NULL WHERE id=?",
-                                (album_id,),
-                            )
-                            old_cover_path = None
-                        if old_year is None and meta["year"]:
-                            conn.execute(
-                                "UPDATE albums SET year=? WHERE id=?",
-                                (meta["year"], album_id),
-                            )
-                    else:
-                        conn.execute(
-                            "INSERT OR IGNORE INTO albums "
-                            "(artist, album_name, year, cover_path) VALUES (?, ?, ?, NULL)",
-                            (meta["artist"], meta["album"], meta["year"]),
-                        )
-                        row = conn.execute(
-                            "SELECT id, year, cover_path FROM albums "
-                            "WHERE artist=? AND album_name=?",
-                            album_key,
-                        ).fetchone()
-                        if not row:
-                            failed += 1
-                            continue
-                        album_id = int(row[0])
-                        old_cover_path = str(row[2]) if row[2] else None
-
-                    album_cache[album_key] = album_id
-                    album_cover_cache[album_key] = old_cover_path
-
-                album_id = album_cache[album_key]
-
-                # Читаем обложку только если у альбома ещё нет действующего файла.
-                # При наличии готовой обложки не копируем APIC/COVR с каждого трека.
-                if not album_cover_cache.get(album_key):
-                    folder_key = self._path_key(path.parent)
-                    if folder_key not in folder_cover_cache:
-                        folder_bytes = find_folder_cover_bytes(path.parent)
-                        folder_cover_cache[folder_key] = (
-                            save_cover_bytes(folder_bytes) if folder_bytes else None
-                        )
-
-                    cover_path = folder_cover_cache.get(folder_key)
-                    if not cover_path:
-                        # The generic easy-tag view may hide format-specific picture
-                        # structures; reopen only when a cover is actually needed.
-                        audio_for_cover = (
-                            meta.get("_audio")
-                            if path.suffix.lower() in {".mp3", ".m4a"}
-                            else None
-                        )
-                        cover_bytes = extract_embedded_cover(
-                            str(path), audio_for_cover
-                        )
-                        if cover_bytes:
-                            cover_path = save_cover_bytes(cover_bytes)
-
-                    if cover_path:
-                        album_cover_cache[album_key] = cover_path
-                        conn.execute(
-                            "UPDATE albums SET cover_path=? WHERE id=?",
-                            (cover_path, album_id),
-                        )
-
-                conn.execute(
-                    """
-                    INSERT INTO tracks
-                    (album_id, track_name, genre, file_path, relative_path,
-                     duration_ms, file_size, mtime, favorite)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0)
-                    ON CONFLICT(file_path) DO UPDATE SET
-                        album_id=excluded.album_id,
-                        track_name=excluded.track_name,
-                        genre=excluded.genre,
-                        relative_path=excluded.relative_path,
-                        duration_ms=excluded.duration_ms,
-                        file_size=excluded.file_size,
-                        mtime=excluded.mtime
-                    """,
-                    (
-                        album_id,
-                        meta["title"],
-                        meta["genre"],
-                        str(resolved_path),
-                        relative_path_for(path, self.folder),
-                        meta["duration_ms"],
-                        int(stat.st_size),
-                        float(stat.st_mtime),
-                    ),
-                )
-
-                successes += 1
-                if index == 1 or index % 40 == 0 or index == total:
-                    self.signals.progress.emit(index, total, meta["title"])
-
-            # Удаляем только действительно исчезнувшие записи текущей папки.
-            # При другой папке это уже была транзакционная полная перестройка.
-            if same_library:
-                for key, old_row in existing_by_path.items():
-                    if key not in current_path_keys:
-                        conn.execute(
-                            "DELETE FROM tracks WHERE file_path=?",
-                            (old_row["file_path"],),
-                        )
-
-            conn.execute(
-                "DELETE FROM albums WHERE NOT EXISTS "
-                "(SELECT 1 FROM tracks WHERE tracks.album_id=albums.id)"
-            )
-            conn.commit()
-            self.signals.finished.emit(successes, failed)
-
-        except Exception as exc:
-            try:
-                if conn:
-                    conn.rollback()
-            except Exception:
-                pass
-            self.signals.error.emit(str(exc))
-        finally:
-            if conn:
-                conn.close()
+        super().__init__(
+            folder, DB_PATH, is_valid_cover_file=is_valid_cover_file,
+            find_folder_cover_bytes=find_folder_cover_bytes,
+            extract_embedded_cover=extract_embedded_cover, save_cover_bytes=save_cover_bytes,
+        )
 
 
 class CoverRepairSignals(QObject):
@@ -1779,51 +1128,83 @@ class CoverRepairTask(QRunnable):
         super().__init__()
         self.folder = folder.resolve()
         self.signals = CoverRepairSignals()
+        self._cancelled = threading.Event()
         self.setAutoDelete(True)
+
+    def cancel(self) -> None:
+        self._cancelled.set()
 
     def run(self) -> None:
         conn = None
         try:
             conn = db_connect()
-            albums = conn.execute("SELECT id, cover_path FROM albums ORDER BY id").fetchall()
+            albums = conn.execute("SELECT id, artist, album_name, cover_path FROM albums ORDER BY id").fetchall()
             repaired = 0
             total = len(albums)
 
-            for index, (album_id, cover_path) in enumerate(albums, start=1):
-                if cover_path and Path(str(cover_path)).is_file():
+            for index, (album_id, album_artist, album_name, cover_path) in enumerate(albums, start=1):
+                if self._cancelled.is_set():
+                    return
+                if cover_path and is_valid_cover_file(str(cover_path)):
                     if index == 1 or index % 30 == 0 or index == total:
                         self.signals.progress.emit(index, total)
                     continue
+                if cover_path:
+                    # Clear stale/corrupt paths first so the repaired image can
+                    # replace them, rather than being blocked by the null-only update.
+                    conn.execute(
+                        "UPDATE albums SET cover_path=NULL WHERE id=? AND cover_path=?",
+                        (album_id, cover_path),
+                    )
 
+                # Try every track in the album until artwork is found: it is
+                # common for only some files in an album to carry embedded art.
                 track_rows = conn.execute(
-                    "SELECT file_path, relative_path FROM tracks WHERE album_id=? ORDER BY id LIMIT 12",
+                    "SELECT file_path, relative_path FROM tracks WHERE album_id=? ORDER BY id",
                     (album_id,),
                 ).fetchall()
 
                 found = None
+                checked_paths = []
                 for old_path, relative in track_rows:
+                    if self._cancelled.is_set():
+                        return
                     if relative:
                         candidate = self.folder / Path(relative)
                     else:
                         candidate = Path(old_path)
                     if not candidate.is_file():
                         continue
+                    checked_paths.append(candidate)
 
                     # Обложка рядом с папкой альбома имеет приоритет.
                     found = find_folder_cover_bytes(candidate.parent)
                     if found is not None:
                         break
 
-                    # Иначе смотрим в несколько первых файлов альбома.
+                    # Обложка может быть только в одном из треков сборника.
+                    # Поэтому проверяем файлы последовательно до первого валидного изображения.
                     found = extract_embedded_cover(str(candidate))
                     if found is not None:
                         break
 
-                if found is not None:
-                    saved = save_cover_bytes(found)
-                    if saved:
-                        conn.execute("UPDATE albums SET cover_path=? WHERE id=?", (saved, album_id))
-                        repaired += 1
+                saved = save_cover_bytes(found) if found is not None else None
+                if saved:
+                    conn.execute(
+                        "UPDATE albums SET cover_path=? WHERE id=? "
+                        "AND (cover_path IS NULL OR cover_path='')",
+                        (saved, album_id),
+                    )
+                    repaired += 1
+                else:
+                    extensions = sorted({path.suffix.lower() for path in checked_paths})
+                    _artwork_log(
+                        "album repair miss | "
+                        f"id={album_id} | artist={safe_text(str(album_artist), '')} | "
+                        f"album={safe_text(str(album_name), '')} | "
+                        f"album_tracks={len(track_rows)} | checked_files={len(checked_paths)} | "
+                        f"formats={','.join(extensions)}"
+                    )
 
                 if index == 1 or index % 30 == 0 or index == total:
                     self.signals.progress.emit(index, total)
@@ -1837,358 +1218,95 @@ class CoverRepairTask(QRunnable):
                 conn.close()
 
 
+class OnlineCoverRepairSignals(QObject):
+    progress = pyqtSignal(int, int, str)
+    finished = pyqtSignal(int, int, int, bool)
+    error = pyqtSignal(str)
+
+
+class OnlineCoverRepairTask(QRunnable):
+    """User-triggered, conservative online search for albums with no local artwork."""
+
+    RETRY_AFTER_SECONDS = 30 * 24 * 60 * 60
+
+    def __init__(self):
+        super().__init__()
+        self.signals = OnlineCoverRepairSignals()
+        self.cancel_event = threading.Event()
+        self.setAutoDelete(True)
+
+    def cancel(self) -> None:
+        self.cancel_event.set()
+
+    def run(self) -> None:
+        conn = None
+        found = 0
+        misses = 0
+        total = 0
+        processed = 0
+        try:
+            conn = db_connect()
+            now = time.time()
+            rows = conn.execute(
+                """
+                SELECT a.id, a.artist, a.album_name, a.cover_path, c.checked_at, c.status
+                FROM albums a
+                LEFT JOIN cover_lookup_cache c ON c.album_id=a.id
+                WHERE a.cover_path IS NULL OR a.cover_path=''
+                ORDER BY a.artist COLLATE NOCASE, a.album_name COLLATE NOCASE
+                """
+            ).fetchall()
+            todo = [
+                row for row in rows
+                if not (row[4] and now - float(row[4]) < self.RETRY_AFTER_SECONDS)
+            ]
+            total = len(todo)
+            for index, (album_id, artist, album, _cover, _checked, _status) in enumerate(todo, 1):
+                if self.cancel_event.is_set():
+                    break
+                artwork = find_cover_bytes(str(artist or ""), str(album or ""))
+                saved_path = save_cover_bytes(artwork) if artwork else None
+                if saved_path and Path(saved_path).is_file():
+                    cursor = conn.execute(
+                        "UPDATE albums SET cover_path=? WHERE id=? "
+                        "AND (cover_path IS NULL OR cover_path='')",
+                        (saved_path, album_id),
+                    )
+                    if cursor.rowcount:
+                        status = "found"
+                        found += 1
+                    else:
+                        # Local cover repair may finish concurrently; never replace it.
+                        status = "skipped"
+                else:
+                    status = "miss"
+                    misses += 1
+                conn.execute(
+                    "INSERT INTO cover_lookup_cache(album_id, checked_at, status, provider) "
+                    "VALUES (?, ?, ?, 'MusicBrainz/Cover Art Archive') "
+                    "ON CONFLICT(album_id) DO UPDATE SET checked_at=excluded.checked_at, "
+                    "status=excluded.status, provider=excluded.provider",
+                    (album_id, time.time(), status),
+                )
+                conn.commit()
+                processed += 1
+                self.signals.progress.emit(processed, total, f"{artist} — {album}")
+            self.signals.finished.emit(found, misses, processed, self.cancel_event.is_set())
+        except Exception as exc:
+            self.signals.error.emit(str(exc))
+        finally:
+            if conn:
+                conn.close()
+
+
 # ============================================================================
 # DB-ВЫБОРКИ
 # ============================================================================
 
 
-def _track_from_row(row) -> dict:
-    (
-        tid,
-        title,
-        genre,
-        file_path,
-        relative_path,
-        duration,
-        file_size,
-        mtime,
-        favorite,
-        artist,
-        album,
-        year,
-        cover_path,
-        listened_ms,
-    ) = row
-    return {
-        "id": int(tid),
-        "track_name": safe_text(title, Path(file_path).stem if file_path else "Неизвестный трек"),
-        "genre": safe_text(genre, "Разное"),
-        "file_path": file_path or "",
-        "relative_path": relative_path or "",
-        "duration_ms": int(duration or 0),
-        "file_size": int(file_size or 0),
-        "mtime": float(mtime or 0),
-        "favorite": bool(favorite),
-        "artist": safe_text(artist, "Неизвестный исполнитель"),
-        "album": safe_text(album, "Без названия"),
-        "year": year,
-        "cover_path": cover_path or "",
-        "listened_ms": int(listened_ms or 0),
-    }
-
-
-def _base_track_sql() -> str:
-    return """
-        SELECT
-            t.id,
-            t.track_name,
-            t.genre,
-            t.file_path,
-            t.relative_path,
-            t.duration_ms,
-            t.file_size,
-            t.mtime,
-            t.favorite,
-            a.artist,
-            a.album_name,
-            a.year,
-            a.cover_path,
-            COALESCE((
-                SELECT SUM(ls.listened_ms)
-                FROM listening_sessions ls
-                WHERE ls.track_key=t.file_path
-            ), 0) AS listened_ms
-        FROM tracks t
-        JOIN albums a ON a.id=t.album_id
-    """
-
-
-def fetch_all_tracks(
-    music_folder: Path,
-    sort_mode: str = "Название",
-    reverse: bool = False,
-    genre: str = "Все жанры",
-) -> list[dict]:
-    order_map = {
-        "Название": "t.track_name COLLATE NOCASE, a.artist COLLATE NOCASE",
-        "Исполнитель": "a.artist COLLATE NOCASE, t.track_name COLLATE NOCASE",
-        "Альбом": "a.album_name COLLATE NOCASE, t.track_name COLLATE NOCASE",
-        "Жанр": "t.genre COLLATE NOCASE, t.track_name COLLATE NOCASE",
-        "Год": "a.year IS NULL, a.year, t.track_name COLLATE NOCASE",
-        "Длительность": "t.duration_ms, t.track_name COLLATE NOCASE",
-        "Размер файла": "t.file_size, t.track_name COLLATE NOCASE",
-        "Изменение файла": "t.mtime, t.track_name COLLATE NOCASE",
-        "Время прослушивания": "COALESCE((SELECT SUM(ls.listened_ms) FROM listening_sessions ls WHERE ls.track_key=t.file_path), 0), t.track_name COLLATE NOCASE",
-    }
-    direction = "DESC" if reverse else "ASC"
-    order = order_map.get(sort_mode, order_map["Название"])
-    conn = db_connect()
-    try:
-        sql = _base_track_sql()
-        args: list[object] = []
-        if genre != "Все жанры":
-            sql += " WHERE t.genre = ?"
-            args.append(genre)
-        if sort_mode == "Время прослушивания":
-            primary_order = order.split(", t.track_name COLLATE NOCASE", 1)[0]
-            sql += f" ORDER BY {primary_order} {direction}, t.track_name COLLATE NOCASE ASC"
-        else:
-            sql += f" ORDER BY {order} {direction}"
-        rows = conn.execute(sql, args).fetchall()
-    finally:
-        conn.close()
-    return [_track_from_row(row) for row in rows]
-
-
-def search_tracks(
-    query: str,
-    genre: str,
-    sort_mode: str,
-    reverse: bool,
-    music_folder: Path,
-) -> list[dict]:
-    order_map = {
-        "Название": "t.track_name COLLATE NOCASE",
-        "Исполнитель": "a.artist COLLATE NOCASE, t.track_name COLLATE NOCASE",
-        "Альбом": "a.album_name COLLATE NOCASE, t.track_name COLLATE NOCASE",
-        "Жанр": "t.genre COLLATE NOCASE, t.track_name COLLATE NOCASE",
-        "Год": "a.year IS NULL, a.year, t.track_name COLLATE NOCASE",
-        "Длительность": "t.duration_ms, t.track_name COLLATE NOCASE",
-        "Размер файла": "t.file_size, t.track_name COLLATE NOCASE",
-        "Изменение файла": "t.mtime, t.track_name COLLATE NOCASE",
-        "Время прослушивания": "COALESCE((SELECT SUM(ls.listened_ms) FROM listening_sessions ls WHERE ls.track_key=t.file_path), 0), t.track_name COLLATE NOCASE",
-    }
-    direction = "DESC" if reverse else "ASC"
-    order = order_map.get(sort_mode, order_map["Название"])
-    pattern = f"%{query.strip()}%"
-    sql = _base_track_sql()
-    conditions: list[str] = []
-    args: list[object] = []
-
-    if query.strip():
-        conditions.append(
-            "(CASEFOLD(t.track_name) LIKE CASEFOLD(?) "
-            "OR CASEFOLD(a.artist) LIKE CASEFOLD(?) "
-            "OR CASEFOLD(a.album_name) LIKE CASEFOLD(?) "
-            "OR CASEFOLD(t.genre) LIKE CASEFOLD(?) "
-            "OR CASEFOLD(t.file_path) LIKE CASEFOLD(?))"
-        )
-        args.extend([pattern] * 5)
-    if genre != "Все жанры":
-        conditions.append("t.genre=?")
-        args.append(genre)
-
-    conn = db_connect()
-    try:
-        if conditions:
-            sql += " WHERE " + " AND ".join(conditions)
-        if sort_mode == "Время прослушивания":
-            primary_order = order.split(", t.track_name COLLATE NOCASE", 1)[0]
-            sql += f" ORDER BY {primary_order} {direction}, t.track_name COLLATE NOCASE ASC"
-        else:
-            sql += f" ORDER BY {order} {direction}"
-        rows = conn.execute(sql, args).fetchall()
-    finally:
-        conn.close()
-    return [_track_from_row(row) for row in rows]
-
-
-def fetch_genres() -> list[str]:
-    conn = db_connect()
-    try:
-        rows = conn.execute(
-            "SELECT DISTINCT genre FROM tracks "
-            "WHERE genre IS NOT NULL AND TRIM(genre)<>'' "
-            "ORDER BY genre COLLATE NOCASE"
-        ).fetchall()
-    finally:
-        conn.close()
-    return [safe_text(row[0], "Разное") for row in rows]
-
-
-def fetch_albums(sort_mode: str = "Количество треков", reverse: bool = True) -> list[dict]:
-    order_map = {
-        "Исполнитель": "a.artist COLLATE NOCASE, a.album_name COLLATE NOCASE",
-        "Название": "a.album_name COLLATE NOCASE, a.artist COLLATE NOCASE",
-        "Год": "a.year IS NULL, a.year, a.album_name COLLATE NOCASE",
-        "Количество треков": "COUNT(t.id), a.album_name COLLATE NOCASE",
-    }
-    direction = "DESC" if reverse else "ASC"
-    order = order_map.get(sort_mode, order_map["Исполнитель"])
-    conn = db_connect()
-    try:
-        rows = conn.execute(
-            f"""
-            SELECT
-                a.id,
-                a.artist,
-                a.album_name,
-                a.year,
-                a.cover_path,
-                COUNT(t.id) AS track_count,
-                (
-                    SELECT COALESCE(SUM(ls.listened_ms), 0)
-                    FROM listening_sessions ls
-                    WHERE ls.artist=a.artist AND ls.album=a.album_name
-                ) AS listened_ms,
-                (
-                    SELECT t2.file_path FROM tracks t2
-                    WHERE t2.album_id=a.id ORDER BY t2.id LIMIT 1
-                ) AS sample_track_path
-            FROM albums a
-            LEFT JOIN tracks t ON t.album_id=a.id
-            GROUP BY a.id
-            ORDER BY {order} {direction}
-            """
-        ).fetchall()
-    finally:
-        conn.close()
-    if sort_mode == "Количество треков":
-        # Python-side tie-break makes the desired default deterministic across
-        # SQLite versions and avoids alias-resolution differences in ORDER BY.
-        rows.sort(
-            key=lambda row: (
-                -int(row[5] or 0) if reverse else int(row[5] or 0),
-                safe_text(row[2], "Без названия").casefold(),
-            )
-        )
-    return [
-        {
-            "id": int(row[0]),
-            "artist": safe_text(row[1], "Неизвестный исполнитель"),
-            "album": safe_text(row[2], "Без названия"),
-            "year": row[3],
-            "cover_path": row[4] or "",
-            "track_count": int(row[5] or 0),
-            "listened_ms": int(row[6] or 0),
-            "sample_track_path": row[7] or "",
-        }
-        for row in rows
-    ]
-
-
-def fetch_album_info(album_id: int) -> Optional[dict]:
-    conn = db_connect()
-    try:
-        row = conn.execute(
-            """SELECT id, artist, album_name, year, cover_path,
-                      (SELECT COALESCE(SUM(ls.listened_ms), 0)
-                       FROM listening_sessions ls
-                       WHERE ls.artist=albums.artist AND ls.album=albums.album_name)
-               FROM albums WHERE id=?""",
-            (album_id,),
-        ).fetchone()
-    finally:
-        conn.close()
-    if not row:
-        return None
-    return {
-        "id": int(row[0]),
-        "artist": safe_text(row[1], "Неизвестный исполнитель"),
-        "album": safe_text(row[2], "Без названия"),
-        "year": row[3],
-        "cover_path": row[4] or "",
-        "listened_ms": int(row[5] or 0),
-    }
-
-
-def fetch_album_tracks(album_id: int) -> list[dict]:
-    conn = db_connect()
-    try:
-        rows = conn.execute(
-            _base_track_sql() + " WHERE a.id=? ORDER BY t.id ASC",
-            (album_id,),
-        ).fetchall()
-    finally:
-        conn.close()
-    return [_track_from_row(row) for row in rows]
-
-
-def set_favorite(track_id: int, value: bool) -> None:
-    conn = db_connect()
-    try:
-        conn.execute("UPDATE tracks SET favorite=? WHERE id=?", (1 if value else 0, track_id))
-        conn.commit()
-    finally:
-        conn.close()
-
-
 # ============================================================================
 # ВСПОМОГАТЕЛЬНЫЕ ВИДЖЕТЫ
 # ============================================================================
-
-
-class ElidedLabel(QLabel):
-    def __init__(self, text: str = "", color: str = TEXT, parent=None):
-        super().__init__(parent)
-        self._full_text = text or ""
-        self._color = color
-        self.setMinimumWidth(0)
-        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
-        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
-        self._apply_color()
-        self._refresh()
-
-    def setText(self, text: str) -> None:
-        text = text or ""
-        if text == self._full_text:
-            return
-        self._full_text = text
-        self._refresh()
-
-    def full_text(self) -> str:
-        return self._full_text
-
-    def set_color(self, color: str) -> None:
-        if color != self._color:
-            self._color = color
-            self._apply_color()
-        self._refresh()
-
-    def _apply_color(self) -> None:
-        # Repolishing a stylesheet on every resize can trigger costly style
-        # invalidations during hover/layout changes. Update it only on color changes.
-        self.setStyleSheet(f"color: {self._color};")
-
-    def setFont(self, font: QFont) -> None:
-        super().setFont(font)
-        self._refresh()
-
-    def resizeEvent(self, event) -> None:
-        super().resizeEvent(event)
-        self._refresh()
-
-    def _refresh(self) -> None:
-        metrics = QFontMetrics(self.font())
-        text = metrics.elidedText(
-            self._full_text,
-            Qt.TextElideMode.ElideRight,
-            max(0, self.width()),
-        )
-        if self.text() != text:
-            super().setText(text)
-        tooltip = self._full_text if text != self._full_text else ""
-        if self.toolTip() != tooltip:
-            self.setToolTip(tooltip)
-
-
-class IconButton(QToolButton):
-    def __init__(
-        self,
-        text: str,
-        size: int = 40,
-        tooltip: str = "",
-        checkable: bool = False,
-        parent=None,
-    ):
-        super().__init__(parent)
-        self.setText(text)
-        self.setFixedSize(size, size)
-        self.setObjectName("IconButton")
-        self.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
-        self.setToolTip(tooltip)
-        self.setCheckable(checkable)
-        self.setFont(QFont("Segoe UI Symbol", 20))
 
 
 # ============================================================================
@@ -2198,27 +1316,50 @@ class IconButton(QToolButton):
 
 class Sidebar(QFrame):
     home_clicked = pyqtSignal()
+    tracks_clicked = pyqtSignal()
+    artists_clicked = pyqtSignal()
+    genres_clicked = pyqtSignal()
+    playlists_clicked = pyqtSignal()
     collection_clicked = pyqtSignal()
     history_clicked = pyqtSignal()
     search_clicked = pyqtSignal()
+    favorites_clicked = pyqtSignal()
+    yearly_recap_clicked = pyqtSignal()
     folder_clicked = pyqtSignal()
 
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, *, lunar=False):
         super().__init__(parent)
-        self.setObjectName("Sidebar")
-        self.setFixedWidth(SIDEBAR_WIDTH)
+        self._lunar = lunar
+        self.setObjectName("LunarSidebar" if lunar else "Sidebar")
+        self.setFixedWidth(lunar_flow.LAYOUT["sidebar_width"] if lunar else SIDEBAR_WIDTH)
 
         root = QVBoxLayout(self)
-        root.setContentsMargins(18, 20, 18, 18)
-        root.setSpacing(5)
+        root.setContentsMargins(*(12, 16, 12, 14) if lunar else (18, 20, 18, 18))
+        root.setSpacing(3)
 
         logo_row = QHBoxLayout()
         logo_row.setContentsMargins(5, 0, 0, 0)
-        logo = QLabel("✦")
+        logo = QLabel()
         logo.setObjectName("LogoMark")
-        logo.setFixedWidth(34)
+        logo.setFixedSize(34, 34)
+        logo.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        logo_candidates = [
+            Path(__file__).resolve().parent / "assets" / "local_music_moon.png",
+            Path(sys.executable).resolve().parent / "assets" / "local_music_moon.png",
+        ]
+        logo_source = next((p for p in logo_candidates if p.is_file()), None)
+        if logo_source is not None:
+            logo_pixmap = QPixmap(str(logo_source))
+            if not logo_pixmap.isNull():
+                logo.setPixmap(logo_pixmap.scaled(
+                    30, 30,
+                    Qt.AspectRatioMode.KeepAspectRatio,
+                    Qt.TransformationMode.SmoothTransformation,
+                ))
+        else:
+            logo.setText("☾")
         logo_row.addWidget(logo)
-        logo_text = QLabel("LOCAL MUSIC")
+        logo_text = QLabel("Music Local" if lunar else "LOCAL MUSIC")
         logo_text.setObjectName("LogoText")
         logo_row.addWidget(logo_text)
         logo_row.addStretch()
@@ -2227,32 +1368,73 @@ class Sidebar(QFrame):
         sub = QLabel("Локальная библиотека")
         sub.setObjectName("SidebarSub")
         sub.setContentsMargins(40, 0, 0, 0)
-        root.addWidget(sub)
-        root.addSpacing(24)
+        if not lunar:
+            root.addWidget(sub)
+        else:
+            sub.hide()
+        root.addSpacing(12)
 
-        home = self._make_button("⌂", "Главная")
-        collection = self._make_button("▦", "Альбомы")
-        history = self._make_button("◷", "История")
-        search = self._make_button("⌕", "Поиск")
+        home = self._make_button("home", "Главная")
+        tracks = self._make_button("tracks", "Композиции")
+        artists = self._make_button("artists", "Исполнители")
+        genres = self._make_button("genres", "Жанры")
+        playlist_button = self._make_button("playlist", "Плейлисты")
+        collection = self._make_button("albums", "Альбомы")
+        history = self._make_button("history", "История")
+        yearly_recap = self._make_button("yearly", "Итоги года")
+        search = self._make_button("search", "Поиск")
+        favorites = self._make_button("favorites", "Избранное" if lunar else "Любимые треки")
         self.btn_home = home
+        self.btn_tracks = tracks
+        self.btn_artists = artists
+        self.btn_genres = genres
+        self.btn_playlists = playlist_button
         self.btn_collection = collection
         self.btn_history = history
+        self.btn_yearly = yearly_recap
         self.btn_search = search
+        self.btn_favorites = favorites
         root.addWidget(home)
-        root.addWidget(collection)
-        root.addWidget(history)
-        root.addWidget(search)
+        if lunar:
+            root.addWidget(search)
+            for title, buttons in (
+                ("МЕДИАТЕКА", (tracks, artists, collection, genres, favorites, playlist_button)),
+                ("ПРОСЛУШИВАНИЕ", (history, yearly_recap)),
+            ):
+                root.addSpacing(8)
+                caption = QLabel(title)
+                caption.setObjectName("SidebarCaption")
+                root.addWidget(caption)
+                for button in buttons:
+                    root.addWidget(button)
+            root.addStretch()
+            self._marker = QFrame(self)
+            self._marker.setObjectName("LunarMarker")
+            self._marker.setFixedSize(3, 18)
+            self._marker.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+            self._marker.hide()
+            self._active_button = None
+            self._marker_animation = QPropertyAnimation(self._marker, b"pos", self)
+            self._marker_animation.setEasingCurve(QEasingCurve.Type.OutCubic)
+            self.set_motion("full")
+        else:
+            for button in (tracks, artists, collection, genres, favorites, playlist_button, history, yearly_recap, search):
+                root.addWidget(button)
 
-        root.addSpacing(18)
-        sep_label = QLabel("БИБЛИОТЕКА")
+        root.addSpacing(10)
+        sep_label = QLabel("НАСТРОЙКИ" if lunar else "БИБЛИОТЕКА")
         sep_label.setObjectName("SidebarCaption")
         root.addWidget(sep_label)
 
-        folder = self._make_button("▣", "Папка музыки")
+        folder = self._make_button("folder", "Папка музыки")
         folder.setCheckable(False)
         folder.setAutoExclusive(False)
         self.btn_folder = folder
         root.addWidget(folder)
+        self.btn_profile = self._make_button("profile", "Профиль" if lunar else "Данные профиля")
+        self.btn_profile.setCheckable(False)
+        self.btn_profile.setAutoExclusive(False)
+        root.addWidget(self.btn_profile)
 
         self.path_label = QLabel("Папка не выбрана")
         self.path_label.setObjectName("SidebarPath")
@@ -2260,39 +1442,199 @@ class Sidebar(QFrame):
         self.path_label.setToolTip("")
         root.addWidget(self.path_label)
 
-        root.addStretch(1)
+        if not lunar:
+            root.addStretch(1)
 
-        status = QLabel("●  offline · локальный режим")
+        status = QLabel("Локальный режим" if lunar else "●  offline · локальный режим")
         status.setObjectName("SidebarStatus")
         root.addWidget(status)
 
         self.btn_home.clicked.connect(self.home_clicked.emit)
+        self.btn_tracks.clicked.connect(self.tracks_clicked.emit)
+        self.btn_artists.clicked.connect(self.artists_clicked.emit)
+        self.btn_genres.clicked.connect(self.genres_clicked.emit)
+        self.btn_playlists.clicked.connect(self.playlists_clicked.emit)
         self.btn_collection.clicked.connect(self.collection_clicked.emit)
         self.btn_history.clicked.connect(self.history_clicked.emit)
+        self.btn_yearly.clicked.connect(self.yearly_recap_clicked.emit)
         self.btn_search.clicked.connect(self.search_clicked.emit)
+        self.btn_favorites.clicked.connect(self.favorites_clicked.emit)
         self.btn_folder.clicked.connect(self.folder_clicked.emit)
 
-    def _make_button(self, icon: str, title: str) -> QToolButton:
+    def _icon_for(self, icon_key: str, active: bool = False) -> QIcon:
+        if self._lunar:
+            return lunar_flow.icon(icon_key, ACCENT if active else MUTED)
+        # Draw icons with Qt primitives rather than SVG so packaged builds do not
+        # depend on the optional Qt SVG image plugin.
+        pixmap = QPixmap(24, 24)
+        pixmap.fill(Qt.GlobalColor.transparent)
+        painter = QPainter(pixmap)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        color = QColor("#ffdf00" if active else "#a9a9b2")
+        painter.setPen(QPen(color, 1.8, Qt.PenStyle.SolidLine,
+                            Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+
+        if icon_key == "home":
+            path = QPainterPath()
+            path.moveTo(3, 10.5)
+            path.lineTo(12, 3.2)
+            path.lineTo(21, 10.5)
+            path.moveTo(5.5, 9.5)
+            path.lineTo(5.5, 20)
+            path.lineTo(18.5, 20)
+            path.lineTo(18.5, 9.5)
+            path.moveTo(9.5, 20)
+            path.lineTo(9.5, 14)
+            path.lineTo(14.5, 14)
+            path.lineTo(14.5, 20)
+            painter.drawPath(path)
+        elif icon_key in {"tracks", "playlist"}:
+            for y in (5, 11, 17):
+                painter.drawLine(4, y, 15, y)
+            if icon_key == "playlist":
+                painter.drawLine(19, 10, 19, 19)
+                painter.drawEllipse(QRectF(15, 17, 4, 4))
+        elif icon_key == "artists":
+            painter.drawEllipse(QRectF(8, 3, 8, 8))
+            painter.drawRoundedRect(QRectF(4, 13, 16, 8), 3, 3)
+        elif icon_key == "genres":
+            for x, height in ((5, 8), (10, 15), (15, 12), (20, 6)):
+                painter.drawLine(x, 20, x, 20 - height)
+        elif icon_key == "profile":
+            painter.drawRoundedRect(QRectF(4, 5, 16, 15), 2, 2)
+            painter.drawLine(8, 10, 16, 10)
+            painter.drawLine(10, 15, 14, 15)
+        elif icon_key == "albums":
+            painter.drawRoundedRect(QRectF(4, 4, 13, 13), 2.2, 2.2)
+            painter.drawRoundedRect(QRectF(8, 8, 13, 13), 2.2, 2.2)
+        elif icon_key == "history":
+            painter.drawEllipse(QRectF(3, 3, 18, 18))
+            painter.drawLine(12, 7, 12, 12)
+            painter.drawLine(12, 12, 16, 14)
+        elif icon_key == "yearly":
+            star = QPainterPath()
+            star.moveTo(12, 2.5)
+            star.lineTo(14.4, 8.7)
+            star.lineTo(21, 9.1)
+            star.lineTo(16, 13.4)
+            star.lineTo(17.6, 20.5)
+            star.lineTo(12, 16.7)
+            star.lineTo(6.4, 20.5)
+            star.lineTo(8, 13.4)
+            star.lineTo(3, 9.1)
+            star.lineTo(9.6, 8.7)
+            star.closeSubpath()
+            painter.drawPath(star)
+        elif icon_key == "favorites":
+            heart = QPainterPath()
+            heart.moveTo(12, 20)
+            heart.cubicTo(8, 17, 3, 13, 3, 8)
+            heart.cubicTo(3, 3, 9, 2, 12, 7)
+            heart.cubicTo(15, 2, 21, 3, 21, 8)
+            heart.cubicTo(21, 13, 16, 17, 12, 20)
+            painter.drawPath(heart)
+        elif icon_key == "search":
+            painter.drawEllipse(QRectF(4, 4, 13.5, 13.5))
+            painter.drawLine(16, 16, 21, 21)
+        elif icon_key == "folder":
+            path = QPainterPath()
+            path.moveTo(3, 7.5)
+            path.lineTo(3, 18)
+            path.quadTo(3, 20, 5, 20)
+            path.lineTo(19, 20)
+            path.quadTo(21, 20, 21, 18)
+            path.lineTo(21, 9.5)
+            path.quadTo(21, 7.5, 19, 7.5)
+            path.lineTo(12, 7.5)
+            path.lineTo(10, 5.5)
+            path.lineTo(5, 5.5)
+            path.quadTo(3, 5.5, 3, 7.5)
+            painter.drawPath(path)
+            painter.drawLine(3, 10, 21, 10)
+        painter.end()
+        return QIcon(pixmap)
+
+    def _make_button(self, icon_key: str, title: str) -> QToolButton:
         button = QToolButton()
         button.setObjectName("SideButton")
-        button.setText(f"{icon}   {title}")
+        button.setText(title)
+        button.setIcon(self._icon_for(icon_key))
+        button.setProperty("iconKey", icon_key)
         button.setCheckable(True)
         button.setAutoExclusive(True)
+        button.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         button.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
-        button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
-        button.setMinimumHeight(50)
-        button.setFont(QFont("Segoe UI", 13))
+        button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        button.setIconSize(QSize(20, 20))
+        button.setMinimumHeight(32 if self._lunar else 36)
+        button.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        button.setFont(QFont("Segoe UI", 12))
+        button.setToolTip(title)
+        button.toggled.connect(lambda checked, b=button, key=icon_key: b.setIcon(self._icon_for(key, checked)))
         return button
 
     def set_active(self, button: Optional[QToolButton]) -> None:
-        for candidate in (self.btn_home, self.btn_collection, self.btn_history, self.btn_search):
+        for candidate in (
+            self.btn_home,
+            self.btn_tracks,
+            self.btn_artists,
+            self.btn_genres,
+            self.btn_playlists,
+            self.btn_collection,
+            self.btn_history,
+            self.btn_yearly,
+            self.btn_search,
+            self.btn_favorites,
+        ):
             candidate.blockSignals(True)
+            if self._lunar:
+                # Qt's auto-exclusive button cannot clear itself when it is the only selected button.
+                candidate.setAutoExclusive(False)
             candidate.setChecked(candidate is button)
+            if self._lunar:
+                candidate.setAutoExclusive(True)
             candidate.blockSignals(False)
+            if self._lunar:
+                candidate.setIcon(self._icon_for(candidate.property("iconKey"), candidate is button))
+        if self._lunar:
+            self._active_button = button
+            self._position_marker(animate=True)
+
+    def set_motion(self, mode) -> None:
+        self._marker_animation.stop()
+        self._marker_animation.setDuration(lunar_flow.MOTION["navigation_ms"] if mode == "full" else 0)
+        self._position_marker()
+
+    def _position_marker(self, animate=False) -> None:
+        button = self._active_button
+        if button is None or not self.isVisible():
+            self._marker.hide()
+            return
+        target = QPoint(button.x(), button.y() + (button.height() - self._marker.height()) // 2)
+        self._marker_animation.stop()
+        if animate and self._marker.isVisible() and self._marker_animation.duration():
+            self._marker_animation.setStartValue(self._marker.pos())
+            self._marker_animation.setEndValue(target)
+            self._marker_animation.start()
+        else:
+            self._marker.move(target)
+        self._marker.show()
+        self._marker.raise_()
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        if self._lunar:
+            self._position_marker()
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        if self._lunar:
+            self._position_marker()
 
     def set_music_path(self, path: Optional[Path]) -> None:
         text = str(path) if path else "Папка не выбрана"
-        self.path_label.setText(text)
+        self.path_label.setText((path.name or text) if path else text)
         self.path_label.setToolTip(text)
 
 
@@ -2384,6 +1726,10 @@ class SortBar(QWidget):
 
 class TrackRow(QWidget):
     clicked = pyqtSignal(int)
+    favorite_changed = pyqtSignal(int, bool)
+    playlist_requested = pyqtSignal(object)
+    artist_clicked = pyqtSignal(str)
+    album_clicked = pyqtSignal(int, str)
 
     def __init__(self, index: int, track: dict, music_folder: Path, parent=None):
         super().__init__(parent)
@@ -2395,6 +1741,7 @@ class TrackRow(QWidget):
         self.setObjectName("TrackRow")
         self.setProperty("playing", False)
         self.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         self.setFixedHeight(TRACK_ROW_HEIGHT)
 
@@ -2421,20 +1768,34 @@ class TrackRow(QWidget):
         self.title = title
         text_col.addWidget(title)
 
-        artist = ElidedLabel(safe_text(track.get("artist"), "Неизвестный исполнитель"), MUTED)
+        artist = ClickableElidedLabel(safe_text(track.get("track_artist") or track.get("artist"), "Неизвестный исполнитель"), MUTED)
         artist.setFont(QFont("Segoe UI", 9))
         self.artist = artist
+        artist.clicked.connect(lambda: self.artist_clicked.emit(self.artist.full_text()))
         text_col.addWidget(artist)
         root.addLayout(text_col, 6)
 
-        self.album = ElidedLabel(safe_text(track.get("album"), "—"), DIM)
+        self.album = ClickableElidedLabel(safe_text(track.get("album"), "—"), DIM)
         self.album.setFont(QFont("Segoe UI", 9))
         self.album.setMinimumWidth(150)
+        self.album.clicked.connect(lambda: self.album_clicked.emit(int(self.track.get("album_id") or 0), self.album.full_text()))
         root.addWidget(self.album, 4)
+
+        self.favorite_button = IconButton(
+            "♥" if track.get("favorite") else "♡",
+            56,
+            "Убрать из избранного" if track.get("favorite") else "Добавить в избранное",
+            checkable=True,
+        )
+        self.favorite_button.setObjectName("TrackFavoriteButton")
+        self.favorite_button.setChecked(bool(track.get("favorite")))
+        self.favorite_button.setFont(QFont("Segoe UI Symbol", 32))
+        self.favorite_button.clicked.connect(self._toggle_favorite)
+        root.addWidget(self.favorite_button)
 
         self.duration = QLabel(format_ms(track.get("duration_ms")))
         self.duration.setObjectName("RowDuration")
-        self.duration.setFixedWidth(78)
+        self.duration.setFixedWidth(64)
         self.duration.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         root.addWidget(self.duration)
 
@@ -2443,15 +1804,28 @@ class TrackRow(QWidget):
             self.num,
             self.cover,
             self.title,
-            self.artist,
-            self.album,
             self.duration,
         ):
             child.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
 
+    def _toggle_favorite(self) -> None:
+        value = self.favorite_button.isChecked()
+        self.favorite_button.setText("♥" if value else "♡")
+        self.favorite_button.setToolTip("Убрать из избранного" if value else "Добавить в избранное")
+        self.favorite_changed.emit(int(self.track.get("id") or 0), value)
+
+    def set_favorite(self, value: bool) -> None:
+        value = bool(value)
+        self.track["favorite"] = value
+        self.favorite_button.blockSignals(True)
+        self.favorite_button.setChecked(value)
+        self.favorite_button.setText("♥" if value else "♡")
+        self.favorite_button.setToolTip("Убрать из избранного" if value else "Добавить в избранное")
+        self.favorite_button.blockSignals(False)
+
     def _resolved_cover(self) -> str:
         cover = self.track.get("cover_path") or ""
-        return cover if Path(cover).is_file() else ""
+        return cover if is_valid_cover_file(cover) else ""
 
     def ensure_cover(self) -> None:
         if self.cover_requested:
@@ -2476,6 +1850,7 @@ class TrackRow(QWidget):
         path = resolve_track_path(self.track, self.music_folder)
         menu = QMenu(self)
         play = menu.addAction("▶  Играть")
+        add_playlist = menu.addAction("Добавить в плейлист…")
         menu.addSeparator()
         copy_path = menu.addAction("Копировать путь")
         open_folder = menu.addAction("Открыть папку")
@@ -2483,6 +1858,8 @@ class TrackRow(QWidget):
         chosen = menu.exec(event.globalPos())
         if chosen == play:
             self.clicked.emit(self.index)
+        elif chosen == add_playlist:
+            self.playlist_requested.emit(self.track)
         elif chosen == copy_path:
             QApplication.clipboard().setText(path)
         elif chosen == open_folder:
@@ -2502,9 +1879,24 @@ class TrackRow(QWidget):
             self.clicked.emit(self.index)
         super().mouseDoubleClickEvent(event)
 
+    def keyPressEvent(self, event) -> None:
+        if event.key() in (
+            Qt.Key.Key_Return,
+            Qt.Key.Key_Enter,
+            Qt.Key.Key_Space,
+        ):
+            self.clicked.emit(self.index)
+            event.accept()
+            return
+        super().keyPressEvent(event)
+
 
 class TrackList(QWidget):
     track_clicked = pyqtSignal(int)
+    favorite_changed = pyqtSignal(int, bool)
+    playlist_requested = pyqtSignal(object)
+    artist_clicked = pyqtSignal(str)
+    album_clicked = pyqtSignal(int, str)
 
     def __init__(self, music_folder: Path, parent=None):
         super().__init__(parent)
@@ -2540,6 +1932,10 @@ class TrackList(QWidget):
         for index in range(self.loaded, end):
             row = TrackRow(index, self.tracks[index], self.music_folder, self)
             row.clicked.connect(self.track_clicked.emit)
+            row.favorite_changed.connect(self.favorite_changed.emit)
+            row.artist_clicked.connect(self.artist_clicked.emit)
+            row.playlist_requested.connect(self.playlist_requested.emit)
+            row.album_clicked.connect(self.album_clicked.emit)
             if self.playing_path:
                 row.set_playing(self.tracks[index].get("file_path") == self.playing_path)
             self.container.insertWidget(self.container.count() - 1, row)
@@ -2578,6 +1974,7 @@ class TrackList(QWidget):
 
 class AlbumCard(QFrame):
     clicked = pyqtSignal(int)
+    artist_clicked = pyqtSignal(str)
     play_requested = pyqtSignal(int)
 
     def __init__(self, album: dict, parent=None):
@@ -2585,6 +1982,7 @@ class AlbumCard(QFrame):
         self.album_id = int(album["id"])
         self.setObjectName("AlbumCard")
         self.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         self.setFixedSize(ALBUM_CARD_WIDTH, ALBUM_CARD_HEIGHT)
 
@@ -2603,6 +2001,14 @@ class AlbumCard(QFrame):
         self.play_button = IconButton("▶", 52, "Играть альбом", parent=cover_wrap)
         self.play_button.setObjectName("AlbumPlayButton")
         self.play_button.setVisible(False)
+        self._play_target_visible = False
+        self._play_opacity = QGraphicsOpacityEffect(self.play_button)
+        self._play_opacity.setOpacity(0.0)
+        self.play_button.setGraphicsEffect(self._play_opacity)
+        self._play_animation = QPropertyAnimation(self._play_opacity, b"opacity", self)
+        self._play_animation.setDuration(140)
+        self._play_animation.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self._play_animation.finished.connect(self._finish_play_visibility)
         self.play_button.move(ALBUM_COVER_SIZE - 60, ALBUM_COVER_SIZE - 60)
         self.play_button.clicked.connect(lambda: self.play_requested.emit(self.album_id))
         root.addWidget(cover_wrap, alignment=Qt.AlignmentFlag.AlignHCenter)
@@ -2612,6 +2018,10 @@ class AlbumCard(QFrame):
         title_font = QFont("Segoe UI", 10)
         title_font.setWeight(QFont.Weight.DemiBold)
         self.title.setFont(title_font)
+        self.title.setFixedHeight(20)
+        self.title.setAlignment(
+            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
+        )
         self.title.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
         root.addWidget(self.title)
 
@@ -2625,9 +2035,17 @@ class AlbumCard(QFrame):
         listened_ms = int(album.get("listened_ms") or 0)
         if listened_ms > 0:
             suffix.append(f"слушали {format_listening_ms(listened_ms)}")
-        self.subtitle = ElidedLabel(f"{artist}  •  " + "  •  ".join(suffix), MUTED)
+        self.subtitle = ClickableElidedLabel(
+            f"{artist}  •  " + "  •  ".join(suffix),
+            MUTED,
+            compact=True,
+        )
         self.subtitle.setFont(QFont("Segoe UI", 9))
-        self.subtitle.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        self.subtitle.setFixedHeight(20)
+        self.subtitle.setAlignment(
+            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
+        )
+        self.subtitle.clicked.connect(lambda: self.artist_clicked.emit(artist))
         root.addWidget(self.subtitle)
 
         self.cover_path = album.get("cover_path") or ""
@@ -2638,19 +2056,55 @@ class AlbumCard(QFrame):
         if self.cover_requested:
             return
         self.cover_requested = True
-        path = self.cover_path if Path(self.cover_path).is_file() else ""
+        path = self.cover_path if is_valid_cover_file(self.cover_path) else ""
         if self.sample_track_path and Path(self.sample_track_path).is_file():
             self.cover.load_track(self.sample_track_path, path)
         else:
             self.cover.load(path)
 
     def set_play_visible(self, visible: bool) -> None:
-        self.play_button.setVisible(bool(visible))
+        visible = bool(visible)
+        self._play_target_visible = visible
+        current_opacity = self._play_opacity.opacity()
+        self._play_animation.stop()
+
+        if visible:
+            if not self.play_button.isVisible():
+                self.play_button.setVisible(True)
+            if current_opacity >= 0.999:
+                return
+            self._play_animation.setStartValue(current_opacity)
+            self._play_animation.setEndValue(1.0)
+        else:
+            if not self.play_button.isVisible():
+                return
+            if current_opacity <= 0.001:
+                self.play_button.setVisible(False)
+                return
+            self._play_animation.setStartValue(current_opacity)
+            self._play_animation.setEndValue(0.0)
+
+        self._play_animation.start()
+
+    def _finish_play_visibility(self) -> None:
+        if not self._play_target_visible and self._play_opacity.opacity() <= 0.01:
+            self.play_button.setVisible(False)
 
     def mousePressEvent(self, event) -> None:
         if event.button() == Qt.MouseButton.LeftButton:
             self.clicked.emit(self.album_id)
         super().mousePressEvent(event)
+
+    def keyPressEvent(self, event) -> None:
+        if event.key() in (
+            Qt.Key.Key_Return,
+            Qt.Key.Key_Enter,
+            Qt.Key.Key_Space,
+        ):
+            self.clicked.emit(self.album_id)
+            event.accept()
+            return
+        super().keyPressEvent(event)
 
     def enterEvent(self, event) -> None:
         self.play_button.setVisible(True)
@@ -2675,6 +2129,7 @@ class AlbumCard(QFrame):
 
 class NowPlayingHero(QFrame):
     open_album_requested = pyqtSignal()
+    artist_clicked = pyqtSignal(str)
     open_folder_requested = pyqtSignal()
 
     def __init__(self, parent=None):
@@ -2704,12 +2159,14 @@ class NowPlayingHero(QFrame):
         self.title.setWordWrap(True)
         info.addWidget(self.title)
 
-        self.artist = QLabel("—")
+        self.artist = ClickableElidedLabel("—", "#f0f0f3")
         self.artist.setObjectName("HeroArtist")
+        self.artist.clicked.connect(lambda: self.artist_clicked.emit(self.artist.full_text()))
         info.addWidget(self.artist)
 
-        self.album = QLabel("Альбом: —")
+        self.album = ClickableElidedLabel("Альбом: —", "#b1b1b5")
         self.album.setObjectName("HeroMeta")
+        self.album.clicked.connect(self.open_album_requested.emit)
         info.addWidget(self.album)
 
         self.meta = QLabel("Жанр: —  •  Год: —  •  Длительность: —")
@@ -2749,7 +2206,7 @@ class NowPlayingHero(QFrame):
             self.cover.reset()
             return
         self.title.setText(safe_text(track.get("track_name"), "Неизвестный трек"))
-        self.artist.setText(safe_text(track.get("artist"), "Неизвестный исполнитель"))
+        self.artist.setText(safe_text(track.get("track_artist") or track.get("artist"), "Неизвестный исполнитель"))
         self.album.setText(f"Альбом: {safe_text(track.get('album'), '—')}")
         self.meta.setText(
             f"Жанр: {safe_text(track.get('genre'), 'Разное')}  •  "
@@ -2757,7 +2214,7 @@ class NowPlayingHero(QFrame):
             f"Длительность: {format_ms(track.get('duration_ms'))}"
         )
         cover = track.get("cover_path") or ""
-        fallback = cover if Path(cover).is_file() else ""
+        fallback = cover if is_valid_cover_file(cover) else ""
         audio_path = str(track.get("file_path") or "")
         if audio_path and Path(audio_path).is_file():
             self.cover.load_track(audio_path, fallback)
@@ -2795,10 +2252,12 @@ class AlbumQueryTask(QRunnable):
 
 class HomePage(QWidget):
     album_selected = pyqtSignal(int)
+    artist_selected = pyqtSignal(str)
     album_play_requested = pyqtSignal(int)
     play_all = pyqtSignal()
     shuffle_all = pyqtSignal()
     sort_changed = pyqtSignal(str, bool)
+    online_cover_search_requested = pyqtSignal()
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -2844,7 +2303,17 @@ class HomePage(QWidget):
         self.sort.changed.connect(self.sort_changed.emit)
         heading.addWidget(self.sort)
 
-        shuffle = IconButton("🔀", 40, "Перемешать всю библиотеку")
+        self.online_covers_button = QPushButton("Обложки онлайн")
+        self.online_covers_button.setObjectName("GhostButton")
+        self.online_covers_button.setToolTip(
+            "Найти изображения для альбомов без локальных обложек. Поиск выполняется только по нажатию."
+        )
+        self.online_covers_button.clicked.connect(self.online_cover_search_requested.emit)
+        heading.addWidget(self.online_covers_button)
+
+        shuffle = PlayerModeButton("shuffle")
+        shuffle.setCheckable(False)
+        shuffle.setToolTip("Перемешать всю библиотеку")
         shuffle.clicked.connect(self.shuffle_all.emit)
         heading.addWidget(shuffle)
 
@@ -2861,6 +2330,13 @@ class HomePage(QWidget):
         section = QLabel("Альбомы")
         section.setObjectName("SectionTitle")
         root.addWidget(section)
+
+        self.empty = QLabel("")
+        self.empty.setObjectName("EmptyState")
+        self.empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.empty.setWordWrap(True)
+        self.empty.setVisible(False)
+        root.addWidget(self.empty, 1)
 
         self.scroll = QScrollArea()
         self.scroll.setObjectName("ScrollArea")
@@ -2892,6 +2368,13 @@ class HomePage(QWidget):
         generation = self._query_generation
         self._query_in_progress = True
         self.count.setText("Загружаем альбомы…")
+        if self._albums:
+            self.empty.hide()
+            self.scroll.show()
+        else:
+            self.empty.setText("Загружаем альбомы…")
+            self.empty.show()
+            self.scroll.hide()
 
         # SQLite aggregation is now off the UI thread. Stale query results are
         # discarded when the user changes sorting or a newer refresh is requested.
@@ -2907,8 +2390,21 @@ class HomePage(QWidget):
         self._query_in_progress = False
         self._query_task = None
         if error:
-            self.count.setText("Не удалось загрузить библиотеку")
             self.count.setToolTip(error)
+            if self._albums:
+                self.count.setText(
+                    "Не удалось обновить · показана предыдущая версия"
+                )
+                self.empty.hide()
+                self.scroll.show()
+            else:
+                self.count.setText("Не удалось загрузить библиотеку")
+                self.empty.setText(
+                    "Не удалось загрузить альбомы.\n"
+                    "Проверь доступность папки с музыкой и запусти сканирование ещё раз."
+                )
+                self.empty.show()
+                self.scroll.hide()
             return
 
         self.count.setToolTip("")
@@ -2931,6 +2427,20 @@ class HomePage(QWidget):
         self._columns = max(2, min(8, (width - 24) // (ALBUM_CARD_WIDTH + 20)))
         self._created = 0
 
+        if not self._albums:
+            self.grid_widget.setMinimumHeight(1)
+            self.scroll.verticalScrollBar().setValue(0)
+            self.empty.setText(
+                "Альбомов пока нет.\n"
+                "Добавь музыку в выбранную папку, чтобы они появились здесь."
+            )
+            self.empty.show()
+            self.scroll.hide()
+            return
+
+        self.empty.hide()
+        self.scroll.show()
+
         # Reserve the full scroll height without creating a QWidget for every
         # album. Cards are materialized only near the viewport as the user scrolls.
         row_step = ALBUM_CARD_HEIGHT + self.grid.verticalSpacing()
@@ -2950,6 +2460,7 @@ class HomePage(QWidget):
         for pos in range(self._created, end):
             card = AlbumCard(self._albums[pos])
             card.clicked.connect(self.album_selected.emit)
+            card.artist_clicked.connect(self.artist_selected.emit)
             card.play_requested.connect(self.album_play_requested.emit)
             self.grid.addWidget(card, pos // self._columns, pos % self._columns)
             self.cards.append(card)
@@ -3027,6 +2538,7 @@ class HomePage(QWidget):
 
 class AlbumPage(QWidget):
     back = pyqtSignal()
+    artist_clicked = pyqtSignal(str)
     play_from = pyqtSignal(int)
 
     def __init__(self, music_folder: Path, parent=None):
@@ -3068,8 +2580,9 @@ class AlbumPage(QWidget):
         self.title.setObjectName("PageTitleLarge")
         self.title.setWordWrap(True)
         info.addWidget(self.title)
-        self.artist = QLabel("—")
+        self.artist = ClickableElidedLabel("—", "#f0f0f3")
         self.artist.setObjectName("HeroArtist")
+        self.artist.clicked.connect(lambda: self.artist_clicked.emit(self.artist.full_text()))
         info.addWidget(self.artist)
         self.details = QLabel("—")
         self.details.setObjectName("MutedText")
@@ -3127,7 +2640,7 @@ class AlbumPage(QWidget):
             f"{info.get('year') or 'Год не указан'}  •  {len(self.tracks)} треков{played_hint}"
         )
         cover = info.get("cover_path") or (self.tracks[0].get("cover_path") if self.tracks else "")
-        fallback = cover if Path(cover).is_file() else ""
+        fallback = cover if is_valid_cover_file(cover) else ""
         if self.tracks:
             audio_path = resolve_track_path(self.tracks[0], self.music_folder)
             self.cover.load_track(audio_path, fallback)
@@ -3173,7 +2686,10 @@ class LibraryPage(QWidget):
         self.results: list[dict] = []
         self.sort_mode = "Название"
         self.reverse = False
-        self.genre = "Все жанры"
+        self.genre = None
+        self.query = ""
+        self.artist = ""
+        self._genre_filter_values: dict[str, tuple[str, ...] | None] = {"Все жанры": None}
 
         root = QVBoxLayout(self)
         root.setContentsMargins(28, 8, 28, 22)
@@ -3196,10 +2712,7 @@ class LibraryPage(QWidget):
         self.genre_combo.setObjectName("Combo")
         self.genre_combo.setMinimumWidth(164)
         self.genre_combo.addItem("Все жанры")
-        try:
-            self.genre_combo.addItems(fetch_genres())
-        except Exception:
-            pass
+        self.reload_genres()
         self.genre_combo.currentTextChanged.connect(self._genre_changed)
         head.addWidget(self.genre_combo)
 
@@ -3226,7 +2739,9 @@ class LibraryPage(QWidget):
         self.sort.changed.connect(self._sort_changed)
         head.addWidget(self.sort)
 
-        shuffle = IconButton("🔀", 40, "Перемешать результат")
+        shuffle = PlayerModeButton("shuffle")
+        shuffle.setCheckable(False)
+        shuffle.setToolTip("Перемешать результат")
         shuffle.clicked.connect(self.shuffle_all.emit)
         head.addWidget(shuffle)
 
@@ -3244,7 +2759,8 @@ class LibraryPage(QWidget):
             ("", 46),
             ("Название / исполнитель", 0),
             ("Альбом", 0),
-            ("Длительность", 78),
+            ("", 56),
+            ("Длительность", 64),
         ):
             label = QLabel(text)
             label.setObjectName("TableHeader")
@@ -3256,6 +2772,13 @@ class LibraryPage(QWidget):
                 continue
             columns.addWidget(label, 6 if text == "Название / исполнитель" else 0)
         root.addLayout(columns)
+
+        self.empty = QLabel("")
+        self.empty.setObjectName("EmptyState")
+        self.empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.empty.setWordWrap(True)
+        self.empty.setVisible(False)
+        root.addWidget(self.empty, 1)
 
         self.scroll = QScrollArea()
         self.scroll.setObjectName("ScrollArea")
@@ -3271,21 +2794,86 @@ class LibraryPage(QWidget):
     def _clicked(self, index: int) -> None:
         self.track_clicked.emit(index)
 
-    def refresh(self, query: str = "") -> None:
-        self.genre = self.genre_combo.currentText()
+    def reload_genres(self) -> None:
         try:
-            self.results = search_tracks(
-                query,
+            genres = genre_display_options(fetch_genres())
+        except sqlite3.Error:
+            return
+        selected = self.genre_combo.currentText()
+        self.genre_combo.blockSignals(True)
+        self.genre_combo.clear()
+        self.genre_combo.addItem("Все жанры")
+        self._genre_filter_values = {"Все жанры": None}
+        for label, raw_values in genres:
+            label = "Все жанры (исходный тег)" if label == "Все жанры" else label
+            self.genre_combo.addItem(label)
+            self._genre_filter_values[label] = raw_values
+        self.genre_combo.setCurrentText(selected)
+        self.genre_combo.blockSignals(False)
+
+    def set_filter(self, title: str, *, artist: str = "", genres=None) -> None:
+        self.title_label.setText(title)
+        self.artist = artist
+        self.genre_combo.blockSignals(True)
+        label = next((name for name, value in self._genre_filter_values.items() if value == genres), "Все жанры")
+        self.genre_combo.setCurrentText(label)
+        self.genre_combo.blockSignals(False)
+
+    def refresh(self, query: str | None = None) -> None:
+        self._refresh_on_show = False
+        if query is not None:
+            self.query = query
+        self.genre = self._genre_filter_values.get(self.genre_combo.currentText())
+        try:
+            results = search_tracks(
+                self.query,
                 self.genre,
                 self.sort_mode,
                 self.reverse,
                 self.music_folder,
+                **({"artist": self.artist} if self.artist else {}),
             )
-        except Exception:
-            self.results = []
+        except Exception as exc:
+            self.count.setText("Не удалось загрузить треки")
+            self.count.setToolTip(str(exc))
+            if self.results:
+                self.empty.hide()
+                self.scroll.show()
+            else:
+                self.empty.setText(
+                    "Не удалось прочитать музыкальную библиотеку.\n"
+                    "Проверь доступность папки с музыкой и запусти сканирование ещё раз."
+                )
+                self.empty.show()
+                self.scroll.hide()
+            return
+
+        self.results = list(results or [])
+        self.count.setToolTip("")
         self.count.setText(f"{len(self.results)} треков")
         self.track_list.set_tracks(self.results)
+        if self.results:
+            self.empty.hide()
+            self.scroll.show()
+        else:
+            self.empty.setText(
+                "Треки не найдены.\n"
+                "Измени поиск или фильтр либо проверь выбранную папку с музыкой."
+            )
+            self.empty.show()
+            self.scroll.hide()
         QTimer.singleShot(0, lambda: self.track_list.load_visible_covers(0, self.scroll.viewport().height()))
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        if getattr(self, "_refresh_on_show", False):
+            self.refresh()
+
+    def invalidate_results(self) -> None:
+        if self.isVisible():
+            self.refresh()
+        else:
+            self._refresh_on_show = True
 
     def _genre_changed(self, _text: str) -> None:
         self.refresh()
@@ -3313,6 +2901,7 @@ class ListeningHistoryPage(QWidget):
     """Aggregated listening history: artists first, then their unique tracks."""
 
     track_activated = pyqtSignal(str)
+    artist_clicked = pyqtSignal(str)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -3375,6 +2964,7 @@ class ListeningHistoryPage(QWidget):
         self.table.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
         self.table.setAlternatingRowColors(False)
         self.table.cellDoubleClicked.connect(self._activate_row)
+        self.table.cellClicked.connect(self._artist_cell_clicked)
         root.addWidget(self.table, 1)
 
         self.empty = QLabel("История появится после начала прослушивания")
@@ -3397,6 +2987,14 @@ class ListeningHistoryPage(QWidget):
         layout.addWidget(label)
         layout.addWidget(metric)
         return card, metric
+
+    def _artist_cell_clicked(self, row: int, column: int) -> None:
+        if column != 0:
+            return
+        item = self.table.item(row, 0)
+        artist = item.text().strip() if item is not None else ""
+        if artist:
+            self.artist_clicked.emit(artist)
 
     def _activate_row(self, row: int, _column: int) -> None:
         if self.current_artist is None:
@@ -3495,235 +3093,10 @@ class ListeningHistoryPage(QWidget):
         self.table.setVisible(bool(rows))
 
 
-
-
-class SeekSlider(QSlider):
-    """Custom-painted rounded seek bar; no native QSlider frame or sub-page painting."""
-
-    HANDLE_RADIUS = 9.0
-    TRACK_HEIGHT = 7.0
-    SIDE_PADDING = 11.0
-
-    def __init__(self, parent=None):
-        super().__init__(Qt.Orientation.Horizontal, parent)
-        self.setTracking(True)
-        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        # Prevent platform/Fusion frame and background painting. The entire
-        # visible control is drawn by paintEvent below, independently of QSS.
-        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, False)
-        self.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground, True)
-        self.setAutoFillBackground(False)
-        self.setMinimumHeight(30)
-
-    def _track_bounds(self) -> tuple[float, float]:
-        left = self.SIDE_PADDING
-        right = max(left + 1.0, float(self.width()) - self.SIDE_PADDING)
-        return left, right
-
-    @staticmethod
-    def _value_from_x(
-        x: float,
-        left: float,
-        right: float,
-        minimum: int,
-        maximum: int,
-        upside_down: bool = False,
-    ) -> int:
-        span = max(1, int(round(float(right) - float(left))))
-        position = int(round(max(0.0, min(float(span), float(x) - float(left)))))
-        return QStyle.sliderValueFromPosition(
-            int(minimum), int(maximum), position, span, bool(upside_down)
-        )
-
-    def _set_from_mouse_x(self, x: float) -> None:
-        option = QStyleOptionSlider()
-        self.initStyleOption(option)
-        left, right = self._track_bounds()
-        self.setSliderPosition(
-            self._value_from_x(
-                x, left, right, self.minimum(), self.maximum(), option.upsideDown
-            )
-        )
-
-    def paintEvent(self, event) -> None:
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        painter.setPen(Qt.PenStyle.NoPen)
-
-        left, right = self._track_bounds()
-        width = max(1.0, right - left)
-        center_y = self.height() / 2.0
-        track_top = center_y - self.TRACK_HEIGHT / 2.0
-        track_rect = QRectF(left, track_top, width, self.TRACK_HEIGHT)
-        track_radius = self.TRACK_HEIGHT / 2.0
-
-        # Draw a single dark capsule as the unplayed region. No border, frame,
-        # groove subcontrol or native style element is involved.
-        painter.setBrush(QColor("#3b3a40"))
-        painter.drawRoundedRect(track_rect, track_radius, track_radius)
-
-        minimum = self.minimum()
-        maximum = self.maximum()
-        current = self.sliderPosition() if self.isSliderDown() else self.value()
-        option = QStyleOptionSlider()
-        self.initStyleOption(option)
-        if maximum > minimum:
-            pixel_position = QStyle.sliderPositionFromValue(
-                minimum,
-                maximum,
-                current,
-                int(round(width)),
-                option.upsideDown,
-            )
-            handle_x = left + pixel_position
-        else:
-            handle_x = right if option.upsideDown else left
-        handle_x = max(left, min(right, float(handle_x)))
-
-        if handle_x > left:
-            fill_rect = QRectF(
-                left, track_top, max(0.1, handle_x - left), self.TRACK_HEIGHT
-            )
-            gradient = QLinearGradient(left, center_y, right, center_y)
-            gradient.setColorAt(0.0, QColor("#e4c900"))
-            gradient.setColorAt(1.0, QColor("#ffe45c"))
-            painter.setBrush(gradient)
-            painter.drawRoundedRect(fill_rect, track_radius, track_radius)
-
-        # Dark outer ring gives the yellow thumb clear contrast without a
-        # rectangular focus frame; hover/drag simply adds a lighter inner face.
-        outer_radius = self.HANDLE_RADIUS + (1.0 if self.underMouse() else 0.0)
-        painter.setBrush(QColor("#19191c"))
-        painter.drawEllipse(
-            QRectF(
-                handle_x - outer_radius,
-                center_y - outer_radius,
-                outer_radius * 2.0,
-                outer_radius * 2.0,
-            )
-        )
-        inner_radius = self.HANDLE_RADIUS - 1.0
-        painter.setBrush(
-            QColor("#ffe45c") if self.underMouse() or self.isSliderDown()
-            else QColor("#ffdf00")
-        )
-        painter.drawEllipse(
-            QRectF(
-                handle_x - inner_radius,
-                center_y - inner_radius,
-                inner_radius * 2.0,
-                inner_radius * 2.0,
-            )
-        )
-        painter.end()
-
-    def sliderChange(self, change) -> None:
-        super().sliderChange(change)
-        self.update()
-
-    def enterEvent(self, event) -> None:
-        self.update()
-        super().enterEvent(event)
-
-    def leaveEvent(self, event) -> None:
-        self.update()
-        super().leaveEvent(event)
-
-    def mousePressEvent(self, event) -> None:
-        if event.button() == Qt.MouseButton.LeftButton:
-            self.setSliderDown(True)
-            self._set_from_mouse_x(event.position().x())
-            event.accept()
-            return
-        super().mousePressEvent(event)
-
-    def mouseMoveEvent(self, event) -> None:
-        if self.isSliderDown() and event.buttons() & Qt.MouseButton.LeftButton:
-            self._set_from_mouse_x(event.position().x())
-            self.sliderMoved.emit(self.sliderPosition())
-            event.accept()
-            return
-        super().mouseMoveEvent(event)
-
-    def mouseReleaseEvent(self, event) -> None:
-        if event.button() == Qt.MouseButton.LeftButton and self.isSliderDown():
-            self._set_from_mouse_x(event.position().x())
-            self.setSliderDown(False)
-            event.accept()
-            return
-        super().mouseReleaseEvent(event)
-
-
-class QueueComboBox(QComboBox):
-    """Dropdown lists tracks; its closed face shows a stable queue summary."""
-
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self._summary_text = "Очередь"
-
-    def set_summary_text(self, text: str) -> None:
-        text = str(text or "Очередь")
-        if text != self._summary_text:
-            self._summary_text = text
-            self.update()
-
-    def paintEvent(self, event) -> None:
-        painter = QStylePainter(self)
-        option = QStyleOptionComboBox()
-        self.initStyleOption(option)
-        option.currentText = self._summary_text
-        painter.drawComplexControl(QStyle.ComplexControl.CC_ComboBox, option)
-        painter.drawControl(QStyle.ControlElement.CE_ComboBoxLabel, option)
-
-
-class TransportButton(QToolButton):
-    """Draw crisp previous/next glyphs with vector geometry, independent of fonts."""
-
-    def __init__(self, direction: str, tooltip: str, parent=None):
-        super().__init__(parent)
-        if direction not in {"previous", "next"}:
-            raise ValueError("direction must be 'previous' or 'next'")
-        self.direction = direction
-        self.setFixedSize(46, 46)
-        self.setObjectName("PlayerTransportButton")
-        self.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
-        self.setToolTip(tooltip)
-        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-
-    def paintEvent(self, event) -> None:
-        # Let Qt paint the circular hover/pressed surface using the stylesheet.
-        super().paintEvent(event)
-
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        painter.setPen(Qt.PenStyle.NoPen)
-        color = QColor(ACCENT_HOVER if self.underMouse() else "#d5d5dc")
-        if self.isDown():
-            color = QColor("#ffffff")
-        painter.setBrush(color)
-
-        cx = self.width() / 2.0
-        cy = self.height() / 2.0
-        glyph = QPainterPath()
-
-        if self.direction == "previous":
-            glyph.moveTo(cx - 7, cy)
-            glyph.lineTo(cx + 3, cy - 9)
-            glyph.lineTo(cx + 3, cy + 9)
-            bar_x = cx + 6
-        else:
-            glyph.moveTo(cx + 7, cy)
-            glyph.lineTo(cx - 3, cy - 9)
-            glyph.lineTo(cx - 3, cy + 9)
-            bar_x = cx - 9
-
-        glyph.closeSubpath()
-        painter.drawPath(glyph)
-        painter.drawRoundedRect(QRectF(bar_x, cy - 9, 3, 18), 1.3, 1.3)
-        painter.end()
-
-
 class PlayerBar(QFrame):
+    open_now_playing = pyqtSignal()
+    artist_clicked = pyqtSignal(str)
+    album_clicked = pyqtSignal(int, str)
     play_pause = pyqtSignal()
     previous = pyqtSignal()
     next = pyqtSignal()
@@ -3732,17 +3105,20 @@ class PlayerBar(QFrame):
     volume = pyqtSignal(int)
     seek = pyqtSignal(int)
     queue_clicked = pyqtSignal(int)
+    favorite_changed = pyqtSignal(bool)
 
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, *, lunar=False):
         super().__init__(parent)
-        self.setObjectName("PlayerBar")
-        self.setFixedHeight(BOTTOM_PLAYER_HEIGHT)
+        self.setObjectName("LunarPlayer" if lunar else "PlayerBar")
+        self.setFixedHeight(lunar_flow.LAYOUT["player_height"] if lunar else BOTTOM_PLAYER_HEIGHT)
         self._seeking = False
         self._queue_block = False
+        self.current_track: dict = {}
+        self.current_ms = self.total_ms = 0
 
         root = QHBoxLayout(self)
-        root.setContentsMargins(18, 9, 18, 9)
-        root.setSpacing(18)
+        root.setContentsMargins(18, 8, 18, 8)
+        root.setSpacing(16)
 
         left = QHBoxLayout()
         left.setSpacing(12)
@@ -3756,29 +3132,42 @@ class PlayerBar(QFrame):
         f = QFont("Segoe UI", 10)
         f.setWeight(QFont.Weight.DemiBold)
         self.title.setFont(f)
+        self.title.setMinimumHeight(20)
         info.addWidget(self.title)
-        self.artist = ElidedLabel("—", MUTED)
+        self.artist = ClickableElidedLabel("—", MUTED, compact=True)
         self.artist.setFont(QFont("Segoe UI", 9))
+        self.artist.setMinimumHeight(18)
+        self.artist.clicked.connect(lambda: self.artist_clicked.emit(self.artist.full_text()))
         info.addWidget(self.artist)
-        self.album = ElidedLabel("—", DIM)
+        self.album = ClickableElidedLabel("—", DIM, compact=True)
         self.album.setFont(QFont("Segoe UI", 8))
+        self.album.setMinimumHeight(16)
+        self.album.clicked.connect(lambda: self.album_clicked.emit(int(self.current_track.get("album_id") or 0), self.album.full_text()))
         info.addWidget(self.album)
         left.addLayout(info)
-        left_widget = QWidget()
+        left_widget = PlayerBarTrackArea()
         left_widget.setLayout(left)
         left_widget.setMinimumWidth(270)
-        left_widget.setMaximumWidth(350)
+        left_widget.setMaximumWidth(360)
+        if lunar:
+            left_widget.setFixedWidth(lunar_flow.LAYOUT["player_wing_width"])
+        left_widget.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+        left_widget.setToolTip("Открыть экран текущего трека")
+        left_widget.clicked.connect(self.open_now_playing.emit)
+        for clickable_child in (self.cover, self.title):
+            clickable_child.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
         root.addWidget(left_widget)
 
         center = QVBoxLayout()
-        center.setSpacing(4)
+        center.setSpacing(lunar_flow.LAYOUT["player_control_gap"] if lunar else 4)
+        if lunar:
+            center.setAlignment(Qt.AlignmentFlag.AlignVCenter)
 
         controls = QHBoxLayout()
         controls.setSpacing(7)
         controls.addStretch()
 
-        self.shuffle_btn = IconButton("⤨", 42, "Случайный порядок", True)
-        self.shuffle_btn.setObjectName("ShuffleButton")
+        self.shuffle_btn = PlayerModeButton("shuffle")
         self.shuffle_btn.toggled.connect(self.shuffle.emit)
         controls.addWidget(self.shuffle_btn)
 
@@ -3786,9 +3175,7 @@ class PlayerBar(QFrame):
         self.previous_btn.clicked.connect(self.previous.emit)
         controls.addWidget(self.previous_btn)
 
-        self.play_btn = IconButton("▶", 58, "Воспроизведение / пауза")
-        self.play_btn.setObjectName("PlayerPlayButton")
-        self.play_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.play_btn = PlayerPlayButton()
         self.play_btn.clicked.connect(self.play_pause.emit)
         controls.addWidget(self.play_btn)
 
@@ -3796,9 +3183,17 @@ class PlayerBar(QFrame):
         self.next_btn.clicked.connect(self.next.emit)
         controls.addWidget(self.next_btn)
 
-        self.repeat_btn = IconButton("↻", 42, "Повтор: выключен")
+        self.repeat_btn = PlayerModeButton("repeat")
         self.repeat_btn.clicked.connect(self.repeat.emit)
         controls.addWidget(self.repeat_btn)
+
+        self.favorite_btn = PlayerFavoriteButton()
+        self.favorite_btn.toggled.connect(self.favorite_changed.emit)
+        self.favorite_btn.setEnabled(False)
+        if lunar:
+            left.addWidget(self.favorite_btn)
+        else:
+            controls.addWidget(self.favorite_btn)
         controls.addStretch()
         center.addLayout(controls)
 
@@ -3810,11 +3205,16 @@ class PlayerBar(QFrame):
         self.time.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         progress_row.addWidget(self.time)
 
-        self.progress = SeekSlider()
+        if lunar:
+            self.progress = SeekSlider(handle_radius=lunar_flow.LAYOUT["player_thumb_radius"],
+                                       track_height=lunar_flow.LAYOUT["player_track_height"])
+        else:
+            self.progress = SeekSlider()
         self.progress.setObjectName("ProgressSlider")
         self.progress.setRange(0, 1000)
         self.progress.sliderPressed.connect(lambda: setattr(self, "_seeking", True))
         self.progress.sliderReleased.connect(self._seek_released)
+        self.progress.keyboard_seek.connect(self.seek.emit)
         progress_row.addWidget(self.progress, 1)
 
         self.duration = QLabel("00:00")
@@ -3831,19 +3231,27 @@ class PlayerBar(QFrame):
         right.addWidget(self.volume_label)
         self.volume_slider = QSlider(Qt.Orientation.Horizontal)
         self.volume_slider.setObjectName("VolumeSlider")
+        self.volume_slider.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.volume_slider.setRange(0, 100)
         self.volume_slider.setValue(70)
-        self.volume_slider.setFixedWidth(122)
+        self.volume_slider.setFixedWidth(112)
         self.volume_slider.valueChanged.connect(self._volume_changed)
         right.addWidget(self.volume_slider)
 
         self.queue = QueueComboBox()
         self.queue.setObjectName("QueueCombo")
-        self.queue.setMinimumWidth(188)
+        self.queue.setMinimumWidth(168)
+        self.queue.setFixedHeight(40)
         self.queue.setToolTip("Открыть очередь воспроизведения")
         self.queue.currentIndexChanged.connect(self._queue_changed)
         right.addWidget(self.queue)
-        root.addLayout(right)
+        if lunar:
+            right_widget = QWidget()
+            right_widget.setFixedWidth(lunar_flow.LAYOUT["player_wing_width"])
+            right_widget.setLayout(right)
+            root.addWidget(right_widget)
+        else:
+            root.addLayout(right)
 
     def _volume_changed(self, value: int) -> None:
         self.volume.emit(value)
@@ -3858,16 +3266,31 @@ class PlayerBar(QFrame):
 
     def set_track(self, track: Optional[dict]) -> None:
         if not track:
+            self.current_track = {}
             self.title.setText("Ничего не играет")
             self.artist.setText("—")
             self.album.setText("—")
             self.cover.reset()
+            self.favorite_btn.blockSignals(True)
+            self.favorite_btn.setChecked(False)
+            self.favorite_btn.setEnabled(False)
+            self.favorite_btn.setToolTip("Добавить в избранное")
+            self.favorite_btn.blockSignals(False)
             return
+        self.current_track = dict(track)
         self.title.setText(safe_text(track.get("track_name"), "Неизвестный трек"))
-        self.artist.setText(safe_text(track.get("artist"), "Неизвестный исполнитель"))
+        self.artist.setText(safe_text(track.get("track_artist") or track.get("artist"), "Неизвестный исполнитель"))
         self.album.setText(safe_text(track.get("album"), "—"))
+        self.favorite_btn.blockSignals(True)
+        is_favorite = bool(track.get("favorite"))
+        self.favorite_btn.setChecked(is_favorite)
+        self.favorite_btn.setEnabled(bool(track.get("id")))
+        self.favorite_btn.setToolTip(
+            "Убрать из избранного" if is_favorite else "Добавить в избранное"
+        )
+        self.favorite_btn.blockSignals(False)
         cover = track.get("cover_path") or ""
-        fallback = cover if Path(cover).is_file() else ""
+        fallback = cover if is_valid_cover_file(cover) else ""
         audio_path = str(track.get("file_path") or "")
         if audio_path and Path(audio_path).is_file():
             self.cover.load_track(audio_path, fallback)
@@ -3875,19 +3298,16 @@ class PlayerBar(QFrame):
             self.cover.load(fallback)
 
     def set_playing(self, playing: bool) -> None:
-        self.play_btn.setText("⏸" if playing else "▶")
+        self.play_btn.set_playing(playing)
 
     def set_shuffle(self, enabled: bool) -> None:
         self.shuffle_btn.blockSignals(True)
         self.shuffle_btn.setChecked(enabled)
         self.shuffle_btn.blockSignals(False)
-        self.shuffle_btn.setText("⤨")
+        self.shuffle_btn.update()
 
     def set_repeat(self, mode: int) -> None:
-        texts = {0: "↻", 1: "↻", 2: "↻¹"}
-        tips = {0: "Повтор: выключен", 1: "Повтор: очередь", 2: "Повтор: один трек"}
-        self.repeat_btn.setText(texts.get(mode, "↻"))
-        self.repeat_btn.setToolTip(tips.get(mode, "Повтор"))
+        self.repeat_btn.set_repeat_mode(mode)
         self.repeat_btn.setProperty("repeatActive", mode != 0)
         self.repeat_btn.setProperty("repeatOne", mode == 2)
         self.repeat_btn.style().unpolish(self.repeat_btn)
@@ -3896,6 +3316,7 @@ class PlayerBar(QFrame):
     def set_progress(self, current_ms: int, total_ms: int) -> None:
         total_ms = max(0, int(total_ms or 0))
         current_ms = max(0, int(current_ms or 0))
+        self.current_ms, self.total_ms = current_ms, total_ms
         if not self._seeking:
             value = int(current_ms * 1000 / total_ms) if total_ms > 0 else 0
             self.progress.blockSignals(True)
@@ -3906,15 +3327,222 @@ class PlayerBar(QFrame):
 
     def set_queue(self, queue: list[dict], current_index: int) -> None:
         self._queue_block = True
-        self.queue.clear()
-        for index, track in enumerate(queue):
-            prefix = "▶  " if index == current_index else ""
-            text = f"{prefix}{safe_text(track.get('track_name'), 'Трек')}  —  {safe_text(track.get('artist'), 'Исполнитель')}"
-            self.queue.addItem(text)
-        if 0 <= current_index < self.queue.count():
-            self.queue.setCurrentIndex(current_index)
-        self.queue.set_summary_text(f"Очередь · {len(queue)}" if queue else "Очередь")
-        self._queue_block = False
+        try:
+            if getattr(self, "_queue_tracks", None) is not queue:
+                self._queue_tracks = queue
+                self.queue.clear()
+                self.queue.addItems([
+                    f"{safe_text(track.get('track_name'), 'Трек')}  —  "
+                    f"{safe_text(track.get('artist'), 'Исполнитель')}" for track in queue
+                ])
+                self.queue.set_summary_text(f"Очередь · {len(queue)}" if queue else "Очередь")
+            if 0 <= current_index < self.queue.count():
+                self.queue.setCurrentIndex(current_index)
+        finally:
+            self._queue_block = False
+
+
+class FavoritesPage(QWidget):
+    track_clicked = pyqtSignal(int)
+    play_all = pyqtSignal()
+    shuffle_all = pyqtSignal()
+
+    def __init__(self, music_folder: Path, parent=None):
+        super().__init__(parent)
+        self.music_folder = music_folder
+        self.results: list[dict] = []
+        root = QVBoxLayout(self)
+        root.setContentsMargins(28, 12, 28, 24)
+        root.setSpacing(14)
+        heading = QHBoxLayout()
+        titles = QVBoxLayout()
+        self.title = QLabel("Любимые треки")
+        self.title.setObjectName("PageTitle")
+        titles.addWidget(self.title)
+        self.count = QLabel("0 треков")
+        self.count.setObjectName("MutedText")
+        titles.addWidget(self.count)
+        heading.addLayout(titles)
+        heading.addStretch()
+        shuffle = PlayerModeButton("shuffle")
+        shuffle.setCheckable(False)
+        shuffle.setToolTip("Перемешать любимые треки")
+        shuffle.clicked.connect(self.shuffle_all.emit)
+        heading.addWidget(shuffle)
+        play = QPushButton("▶  Слушать всё")
+        play.setObjectName("AccentButton")
+        play.clicked.connect(self.play_all.emit)
+        heading.addWidget(play)
+        root.addLayout(heading)
+        self.empty = QLabel("Здесь появятся треки, которым ты поставишь лайк")
+        self.empty.setObjectName("EmptyState")
+        self.empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        root.addWidget(self.empty)
+        self.scroll = QScrollArea()
+        self.scroll.setObjectName("ScrollArea")
+        self.scroll.setWidgetResizable(True)
+        self.scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.track_list = TrackList(self.music_folder)
+        self.track_list.track_clicked.connect(self.track_clicked.emit)
+        self.scroll.setWidget(self.track_list)
+        root.addWidget(self.scroll, 1)
+        self.scroll.verticalScrollBar().valueChanged.connect(self._on_scroll)
+
+    def refresh(self) -> None:
+        try:
+            self.results = fetch_favorite_tracks(self.music_folder)
+        except Exception as exc:
+            self.results = []
+            self.count.setToolTip(str(exc))
+        self.count.setText(f"{len(self.results)} треков")
+        self.empty.setVisible(not self.results)
+        self.scroll.setVisible(bool(self.results))
+        self.track_list.set_tracks(self.results)
+        QTimer.singleShot(0, lambda: self.track_list.load_visible_covers(0, self.scroll.viewport().height()))
+
+    def set_playing(self, path: str) -> None:
+        self.track_list.set_playing_path(path)
+
+    def _on_scroll(self, value: int) -> None:
+        bar = self.scroll.verticalScrollBar()
+        self.track_list.maybe_load_more(value, bar.maximum())
+        self.track_list.load_visible_covers(value, self.scroll.viewport().height())
+
+
+class NowPlayingPage(QWidget):
+    back_requested = pyqtSignal()
+    artist_clicked = pyqtSignal(str)
+    play_pause = pyqtSignal()
+    previous = pyqtSignal()
+    next = pyqtSignal()
+    favorite_changed = pyqtSignal(bool)
+    seek = pyqtSignal(int)
+    open_album = pyqtSignal()
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._seeking = False
+        root = QVBoxLayout(self)
+        root.setContentsMargins(28, 16, 28, 20)
+        root.setSpacing(16)
+        top = QHBoxLayout()
+        back = QPushButton("←  Назад")
+        back.setObjectName("GhostButton")
+        back.clicked.connect(self.back_requested.emit)
+        top.addWidget(back)
+        top.addStretch()
+        root.addLayout(top)
+        content = QHBoxLayout()
+        content.setSpacing(32)
+        self.cover = AsyncCover(340, 24)
+        self.cover.setFixedSize(340, 340)
+        content.addWidget(self.cover, alignment=Qt.AlignmentFlag.AlignVCenter)
+        details = QVBoxLayout()
+        details.setSpacing(12)
+        caption = QLabel("СЕЙЧАС ИГРАЕТ")
+        caption.setObjectName("AccentCaption")
+        details.addWidget(caption)
+        self.title = QLabel("Ничего не играет")
+        self.title.setObjectName("PageTitleLarge")
+        self.title.setWordWrap(True)
+        details.addWidget(self.title)
+        self.artist = ClickableElidedLabel("—", "#f0f0f3")
+        self.artist.setObjectName("HeroArtist")
+        self.artist.clicked.connect(lambda: self.artist_clicked.emit(self.artist.full_text()))
+        details.addWidget(self.artist)
+        self.album = ClickableElidedLabel("Альбом: —", "#b1b1b5")
+        self.album.setObjectName("HeroMeta")
+        self.album.clicked.connect(self.open_album.emit)
+        details.addWidget(self.album)
+        self.meta = QLabel("—")
+        self.meta.setObjectName("HeroMetaSecondary")
+        details.addWidget(self.meta)
+        details.addSpacing(18)
+        progress = QHBoxLayout()
+        self.elapsed = QLabel("00:00")
+        self.elapsed.setObjectName("TinyText")
+        self.elapsed.setFixedWidth(52)
+        progress.addWidget(self.elapsed)
+        self.slider = SeekSlider()
+        self.slider.setObjectName("ProgressSlider")
+        self.slider.setRange(0, 1000)
+        self.slider.sliderPressed.connect(lambda: setattr(self, "_seeking", True))
+        self.slider.sliderReleased.connect(self._seek_released)
+        progress.addWidget(self.slider, 1)
+        self.total = QLabel("00:00")
+        self.total.setObjectName("TinyText")
+        self.total.setFixedWidth(52)
+        progress.addWidget(self.total)
+        details.addLayout(progress)
+        controls = QHBoxLayout()
+        controls.setSpacing(10)
+        prev = TransportButton("previous", "Предыдущий трек")
+        prev.clicked.connect(self.previous.emit)
+        controls.addWidget(prev)
+        self.play_button = PlayerPlayButton()
+        self.play_button.setFixedSize(60, 60)
+        self.play_button.clicked.connect(self.play_pause.emit)
+        controls.addWidget(self.play_button)
+        nxt = TransportButton("next", "Следующий трек")
+        nxt.clicked.connect(self.next.emit)
+        controls.addWidget(nxt)
+        self.favorite = PlayerFavoriteButton()
+        self.favorite.toggled.connect(self.favorite_changed.emit)
+        controls.addWidget(self.favorite)
+        album_btn = QPushButton("Открыть альбом")
+        album_btn.setObjectName("GhostButton")
+        album_btn.clicked.connect(self.open_album.emit)
+        controls.addWidget(album_btn)
+        controls.addStretch()
+        details.addLayout(controls)
+        details.addStretch()
+        content.addLayout(details, 1)
+        root.addLayout(content, 1)
+
+    def _seek_released(self) -> None:
+        self._seeking = False
+        self.seek.emit(self.slider.value())
+
+    def set_track(self, track: Optional[dict], position: int = 0,
+                  total: int = 0, playing: bool = False) -> None:
+        if not track:
+            self.title.setText("Ничего не играет")
+            self.artist.setText("—")
+            self.album.setText("Альбом: —")
+            self.meta.setText("—")
+            self.cover.reset()
+            self.set_favorite(False, enabled=False)
+            self.set_progress(0, 0, False)
+            return
+        self.title.setText(safe_text(track.get("track_name"), "Неизвестный трек"))
+        self.artist.setText(safe_text(track.get("track_artist") or track.get("artist"), "Неизвестный исполнитель"))
+        self.album.setText(f"Альбом: {safe_text(track.get('album'), '—')}")
+        self.meta.setText(f"{safe_text(track.get('genre'), 'Разное')} · {track.get('year') or '—'} · {format_ms(track.get('duration_ms'))}")
+        cover_path = track.get("cover_path") or ""
+        self.cover.load_track(str(track.get("file_path") or ""), cover_path if is_valid_cover_file(cover_path) else "")
+        self.set_favorite(bool(track.get("favorite")), enabled=bool(track.get("id")))
+        self.set_progress(position, total, playing)
+
+    def set_favorite(self, value: bool, enabled: bool = True) -> None:
+        self.favorite.blockSignals(True)
+        self.favorite.setChecked(bool(value))
+        self.favorite.setEnabled(enabled)
+        self.favorite.setToolTip("Убрать из избранного" if value else "Добавить в избранное")
+        self.favorite.blockSignals(False)
+
+    def set_playing(self, playing: bool) -> None:
+        self.play_button.set_playing(playing)
+
+    def set_progress(self, current: int, total: int, playing: bool) -> None:
+        if not self._seeking:
+            value = int(current * 1000 / total) if total > 0 else 0
+            self.slider.blockSignals(True)
+            self.slider.setValue(max(0, min(1000, value)))
+            self.slider.blockSignals(False)
+        self.elapsed.setText(format_ms(current))
+        self.total.setText(format_ms(total))
+        self.set_playing(playing)
 
 
 # ============================================================================
@@ -3922,61 +3550,58 @@ class PlayerBar(QFrame):
 # ============================================================================
 
 
-class WaveBackground(QWidget):
-    """Paint a restrained golden wave behind the transparent page surfaces."""
+class YearlyRecapTaskSignals(QObject):
+    finished = pyqtSignal(int, int, object, object, str)
 
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, False)
-        self.setAutoFillBackground(False)
 
-    def paintEvent(self, event) -> None:
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        width = max(1, self.width())
-        height = max(1, self.height())
+class YearlyRecapTask(QRunnable):
+    def __init__(self, generation: int, requested_year: Optional[int]):
+        super().__init__()
+        self.generation = int(generation)
+        self.requested_year = requested_year
+        self.signals = YearlyRecapTaskSignals()
 
-        base = QLinearGradient(0, 0, width, height)
-        base.setColorAt(0.0, QColor("#1b1b20"))
-        base.setColorAt(0.48, QColor("#17171c"))
-        base.setColorAt(1.0, QColor("#19191d"))
-        painter.fillRect(self.rect(), base)
-
-        wave = QPainterPath()
-        wave.moveTo(0, height * 0.72)
-        wave.cubicTo(
-            width * 0.18, height * 0.55,
-            width * 0.36, height * 0.76,
-            width * 0.54, height * 0.59,
-        )
-        wave.cubicTo(
-            width * 0.73, height * 0.39,
-            width * 0.83, height * 0.54,
-            width, height * 0.43,
-        )
-        wave.lineTo(width, height)
-        wave.lineTo(0, height)
-        wave.closeSubpath()
-
-        painter.save()
-        painter.setClipPath(wave)
-        gold = QLinearGradient(0, height * 0.40, 0, height)
-        gold.setColorAt(0.0, QColor(255, 220, 0, 0))
-        gold.setColorAt(0.30, QColor(214, 181, 0, 24))
-        gold.setColorAt(0.68, QColor(181, 151, 0, 42))
-        gold.setColorAt(1.0, QColor(154, 127, 0, 48))
-        painter.fillRect(self.rect(), gold)
-        painter.restore()
-        painter.end()
+    def run(self) -> None:
+        conn = None
+        try:
+            conn = db_connect()
+            years = fetch_available_years(conn)
+            if self.requested_year is not None and int(self.requested_year) in years:
+                selected_year = int(self.requested_year)
+            elif years:
+                selected_year = int(years[0])
+            else:
+                selected_year = int(self.requested_year or datetime.now().year)
+            data = fetch_yearly_recap(conn, selected_year)
+            self.signals.finished.emit(
+                self.generation, selected_year, years, data, ""
+            )
+        except Exception as exc:
+            self.signals.finished.emit(
+                self.generation,
+                int(self.requested_year or datetime.now().year),
+                [],
+                {},
+                str(exc),
+            )
+        finally:
+            if conn is not None:
+                conn.close()
 
 
 class MainWindow(QMainWindow):
+    vlc_init_completed = pyqtSignal(object, object)
     def __init__(self):
         super().__init__()
         self.setWindowTitle(APP_NAME)
+        runtime_icon = _create_runtime_icon()
+        if runtime_icon and runtime_icon.is_file():
+            self.setWindowIcon(QIcon(str(runtime_icon)))
         self.setMinimumSize(1200, 720)
 
         self.settings = load_settings()
+        self._lunar = LUNAR_FLOW_ENABLED
+        self._lunar_motion = self.settings.get("lunar_motion", "full")
         configured_folder = configured_music_folder(self.settings)
         self._music_folder_configured = configured_folder is not None
         # Keep a harmless Path placeholder for older UI components; never treat
@@ -3987,12 +3612,20 @@ class MainWindow(QMainWindow):
         # opening the library does not pay the native engine startup cost.
         ensure_database_schema()
         self.vlc_instance = None
-        self.player = None
+        self.player: AudioEngine | None = None
+        self._vlc_init_task = None
+        self._vlc_init_pending = False
+        self._vlc_init_completed = False
+        self._play_after_vlc_init = False
+        self.vlc_init_completed.connect(self._on_vlc_init_completed)
         self.current_path = ""
         self._player_media_path = ""
         self.current_track: Optional[dict] = None
+        self._resume_position_pending = 0
+        self._last_progress_saved_ms = 0
         self.queue: list[dict] = []
         self.queue_index = -1
+        self._unavailable_queue_items = set()
         self.history: list[int] = []
         self.history_pos = -1
         self.shuffle_enabled = bool(self.settings.get("shuffle", False))
@@ -4016,6 +3649,11 @@ class MainWindow(QMainWindow):
         self.scan_detail = None
         self._scan_task = None
         self._cover_repair_task = None
+        self._online_cover_repair_task = None
+        self._yearly_recap_generation = 0
+        self._yearly_recap_task = None
+        self._profile_task = None
+        self._closing = False
 
         self._settings_timer = QTimer(self)
         self._settings_timer.setSingleShot(True)
@@ -4023,7 +3661,10 @@ class MainWindow(QMainWindow):
         self._settings_timer.timeout.connect(lambda: save_settings(self.settings))
 
         self._build_ui()
-        self._apply_stylesheet()
+        apply_stylesheet(self)
+        if self._lunar:
+            self.setStyleSheet(self.styleSheet() + lunar_flow.stylesheet() + listening_view.stylesheet())
+            self._set_lunar_motion(self._lunar_motion)
         self._load_saved_view_state()
         self.player_bar.volume_slider.setValue(int(self.settings.get("volume", 70)))
         self.player_bar.set_shuffle(self.shuffle_enabled)
@@ -4037,22 +3678,72 @@ class MainWindow(QMainWindow):
         QTimer.singleShot(0, self._post_start)
 
     # ------------------------------------------------------------------ UI
+    def _update_ambient_background(self, _index: int = 0) -> None:
+        background = getattr(self, "content_background", None)
+        if background is None:
+            return
+        if getattr(self, "_lunar", False):
+            page = self.stack.currentWidget()
+            stage_visible = page in (self.overview, self.now_playing_page)
+            recap_visible = page is self.yearly_recap_page
+            background.solid_background = stage_visible
+            background.set_lunar_painter(
+                self.overview.hero.paint_ambient if recap_visible else None,
+                lunar_flow.MOTION["frame_ms"],
+            )
+            background.set_ambient_enabled(not stage_visible and not self.isMinimized() and self._lunar_motion == "full")
+            background.update()
+        else:
+            background.set_ambient_enabled(True)
+
+    def _set_lunar_motion(self, mode) -> None:
+        self._lunar_motion = mode if mode in ("full", "reduced", "off") else "full"
+        self.overview.hero.set_motion(self._lunar_motion)
+        self.now_playing_page.set_motion(self._lunar_motion)
+        self._cover_transition.cancel()
+        self.sidebar.set_motion(self._lunar_motion)
+        self.stack.set_transition_duration(
+            lunar_flow.MOTION["page_ms"] if self._lunar_motion == "full" else 0
+        )
+        self._update_ambient_background()
+
+    def changeEvent(self, event) -> None:
+        super().changeEvent(event)
+        if (event.type() == QEvent.Type.WindowStateChange and getattr(self, "_lunar", False)
+                and hasattr(self, "overview")):
+            self.overview.hero.sync_timer()
+            self.now_playing_page.stage.sync_timer()
+            self._update_ambient_background()
+
     def _build_ui(self) -> None:
         central = QWidget()
         self.setCentralWidget(central)
-        root = QHBoxLayout(central)
+        outer = QVBoxLayout(central)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
+        root = QHBoxLayout()
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(0)
+        outer.addLayout(root, 1)
 
-        self.sidebar = Sidebar()
+        self.sidebar = Sidebar(lunar=self._lunar)
         self.sidebar.home_clicked.connect(self.show_home)
+        self.sidebar.tracks_clicked.connect(self.show_library)
+        self.sidebar.artists_clicked.connect(self.show_artists)
+        self.sidebar.genres_clicked.connect(self.show_genres)
+        self.sidebar.playlists_clicked.connect(self.show_playlists)
+        self.sidebar.btn_profile.clicked.connect(self.show_profile_menu)
         self.sidebar.collection_clicked.connect(self.show_albums)
         self.sidebar.history_clicked.connect(self.show_history)
+        self.sidebar.yearly_recap_clicked.connect(self.show_yearly_recap)
         self.sidebar.search_clicked.connect(self.show_search)
+        self.sidebar.favorites_clicked.connect(self.show_favorites)
         self.sidebar.folder_clicked.connect(self.choose_music_folder)
         root.addWidget(self.sidebar)
 
+        # The transparent recap borrows the home renderer and its phase.
         content = WaveBackground()
+        self.content_background = content
         content.setObjectName("Content")
         content_layout = QVBoxLayout(content)
         content_layout.setContentsMargins(0, 0, 0, 0)
@@ -4060,37 +3751,118 @@ class MainWindow(QMainWindow):
         root.addWidget(content, 1)
 
         self.search_header = SearchHeader()
+        if self._lunar:
+            self.search_header.setObjectName("LunarSearchHeader")
+            self.search_header.setFixedHeight(lunar_flow.LAYOUT["header_height"])
+            self.search_header.layout().setContentsMargins(lunar_flow.SPACE["gutter"], 0, lunar_flow.SPACE["gutter"], 0)
+            self.search_header.edit.setFixedHeight(38)
+            self.search_header.edit.addAction(lunar_flow.icon("search"), QLineEdit.ActionPosition.LeadingPosition)
+            self.search_header.icon.hide()
         self.search_header.submitted.connect(self.search_now)
         content_layout.addWidget(self.search_header)
 
-        self.stack = QStackedWidget()
+        self.stack = AnimatedStackedWidget()
+        if self._lunar:
+            self.overview = lunar_flow.LunarOverview()
+            self.overview.history_requested.connect(self.show_history)
+            self.overview.favorites_requested.connect(self.show_favorites)
+        else:
+            self.overview = OverviewPage(AsyncCover(92, 12))
+        self.overview.continue_requested.connect(self.toggle_play_pause)
+        self.overview.library_requested.connect(self.show_library)
+        self.overview.playlists_requested.connect(self.show_playlists)
+        self.overview.recap_requested.connect(self.show_yearly_recap)
+        self.overview.track_requested.connect(self.play_history_path)
+        self.artists_page = BrowsePage("Исполнители", "Найти исполнителя")
+        self.artists_page.selected.connect(self.show_artist_tracks)
+        self.genres_page = BrowsePage("Жанры", "Найти жанр")
+        self.genres_page.selected.connect(self.show_genre_tracks)
+        self.playlists_page = PlaylistsPage(db_connect)
+        self.playlists_page.create_requested.connect(self.create_playlist)
+        self.playlists_page.rename_requested.connect(self.rename_playlist)
+        self.playlists_page.delete_requested.connect(self.delete_playlist)
+        self.playlists_page.remove_requested.connect(self.remove_playlist_track)
+        self.playlists_page.move_requested.connect(self.move_playlist_track)
+        self.playlists_page.play_requested.connect(self.play_playlist)
         self.home = HomePage()
         self.home.album_selected.connect(self.show_album)
+        self.home.artist_selected.connect(self.show_artist_tracks)
         self.home.album_play_requested.connect(self.play_album_from_zero)
         self.home.now.open_album_requested.connect(self._open_current_album)
         self.home.now.open_folder_requested.connect(self._open_current_folder)
         self.home.play_all.connect(self.play_all)
         self.home.shuffle_all.connect(self.shuffle_all)
         self.home.sort_changed.connect(self.home_sort_changed)
+        self.home.online_cover_search_requested.connect(self.start_online_cover_repair)
 
         self.album_page = AlbumPage(self.music_folder)
         self.album_page.back.connect(self.show_albums)
+        self.album_page.artist_clicked.connect(self.show_artist_tracks)
         self.album_page.play_from.connect(self.play_album_index)
+        self.album_page.track_list.favorite_changed.connect(self._track_favorite_changed)
+        self.album_page.track_list.artist_clicked.connect(self.show_artist_tracks)
+        self.album_page.track_list.playlist_requested.connect(self.add_to_playlist)
+        self.album_page.track_list.album_clicked.connect(self._open_album_from_link)
 
         self.library = LibraryPage(self.music_folder)
         self.library.track_clicked.connect(self.play_library_index)
+        self.library.track_list.favorite_changed.connect(self._track_favorite_changed)
+        self.library.track_list.artist_clicked.connect(self.show_artist_tracks)
+        self.library.track_list.playlist_requested.connect(self.add_to_playlist)
+        self.library.track_list.album_clicked.connect(self._open_album_from_link)
         self.library.play_all.connect(self.play_library_all)
         self.library.shuffle_all.connect(self.shuffle_library)
 
         self.history_page = ListeningHistoryPage()
         self.history_page.track_activated.connect(self.play_history_path)
+        self.history_page.artist_clicked.connect(self.show_artist_tracks)
+        self.yearly_recap_page = YearlyRecapPage()
+        self.yearly_recap_page.year_selected.connect(self.load_yearly_recap)
+        self.yearly_recap_page.playback_requested.connect(self._start_yearly_recap_playback)
+        self.favorites_page = FavoritesPage(self.music_folder)
+        self.favorites_page.track_clicked.connect(self.play_favorite_index)
+        self.favorites_page.track_list.favorite_changed.connect(self._track_favorite_changed)
+        self.favorites_page.track_list.artist_clicked.connect(self.show_artist_tracks)
+        self.favorites_page.track_list.playlist_requested.connect(self.add_to_playlist)
+        self.favorites_page.track_list.album_clicked.connect(self._open_album_from_link)
+        self.favorites_page.play_all.connect(self.play_favorites_all)
+        self.favorites_page.shuffle_all.connect(self.shuffle_favorites)
+        if self._lunar:
+            cover = AsyncCover(lunar_flow.LAYOUT["listening_cover_size"], lunar_flow.RADIUS["hero"])
+            self.now_playing_page = listening_view.ListeningPage(cover)
+            self.now_playing_page.playlist_requested.connect(lambda: self.add_to_playlist(self.current_track))
+            self.now_playing_page.seek_ms.connect(self._seek_position_ms)
+            self._cover_transition = listening_view.CoverTransition(central)
+            self.stack.currentChanged.connect(self._cover_transition.cancel)
+        else:
+            self.now_playing_page = NowPlayingPage()
+        self.now_playing_page.back_requested.connect(self.back_from_now_playing)
+        self.now_playing_page.play_pause.connect(self.toggle_play_pause)
+        self.now_playing_page.previous.connect(self.play_previous)
+        self.now_playing_page.next.connect(self.play_next)
+        self.now_playing_page.favorite_changed.connect(self._current_favorite_changed)
+        self.now_playing_page.seek.connect(self.seek_to)
+        self.now_playing_page.open_album.connect(self._open_current_album)
+        self.now_playing_page.artist_clicked.connect(self.show_artist_tracks)
+        self.home.now.artist_clicked.connect(self.show_artist_tracks)
+
+        self.stack.addWidget(self.overview)
+        self.stack.addWidget(self.artists_page)
+        self.stack.addWidget(self.genres_page)
+        self.stack.addWidget(self.playlists_page)
         self.stack.addWidget(self.library)
         self.stack.addWidget(self.home)
         self.stack.addWidget(self.album_page)
         self.stack.addWidget(self.history_page)
+        self.stack.addWidget(self.yearly_recap_page)
+        self.stack.addWidget(self.favorites_page)
+        self.stack.addWidget(self.now_playing_page)
         content_layout.addWidget(self.stack, 1)
+        self.stack.currentChanged.connect(self._update_ambient_background)
+        self._update_ambient_background(self.stack.currentIndex())
 
-        self.player_bar = PlayerBar()
+        self.player_bar = PlayerBar(lunar=self._lunar)
+        self.player_bar.open_now_playing.connect(self.show_now_playing)
         self.player_bar.play_pause.connect(self.toggle_play_pause)
         self.player_bar.previous.connect(self.play_previous)
         self.player_bar.next.connect(self.play_next)
@@ -4099,15 +3871,25 @@ class MainWindow(QMainWindow):
         self.player_bar.volume.connect(self.change_volume)
         self.player_bar.seek.connect(self.seek_to)
         self.player_bar.queue_clicked.connect(self.on_queue_clicked)
+        self.player_bar.favorite_changed.connect(self._current_favorite_changed)
+        self.player_bar.artist_clicked.connect(self.show_artist_tracks)
+        self.player_bar.album_clicked.connect(self._open_album_from_link)
+        self.player_bar.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.player_bar.customContextMenuRequested.connect(lambda _pos: self._player_context_menu())
         player_bar_container = QWidget()
         player_bar_container.setObjectName("PlayerBarContainer")
         player_bar_layout = QHBoxLayout(player_bar_container)
         player_bar_layout.setContentsMargins(12, 6, 12, 8)
         player_bar_layout.setSpacing(0)
         player_bar_layout.addWidget(self.player_bar)
-        content_layout.addWidget(player_bar_container)
+        if self._lunar:
+            self.player_bar.volume_label.setPixmap(lunar_flow.icon("volume").pixmap(20, 20))
+            player_bar_layout.setContentsMargins(0, 0, 0, 0)
+            outer.addWidget(player_bar_container)
+        else:
+            content_layout.addWidget(player_bar_container)
 
-        self.statusBar().setObjectName("StatusBar")
+        self.statusBar().setObjectName("LunarStatus" if self._lunar else "StatusBar")
         self.statusBar().showMessage("Готово")
 
         self.sidebar.set_music_path(
@@ -4115,7 +3897,7 @@ class MainWindow(QMainWindow):
             if self._music_folder_configured and self.music_folder.exists() and self.music_folder.is_dir()
             else None
         )
-        self.sidebar.set_active(self.sidebar.btn_home)
+        self.show_home()
 
     def _load_saved_view_state(self) -> None:
         geometry = self.settings.get("geometry")
@@ -4133,6 +3915,8 @@ class MainWindow(QMainWindow):
     def _post_start(self) -> None:
         create_desktop_shortcut_async()
         self._validate_music_folder()
+        # Keep the restored track selected but paused. VLC is initialized only
+        # after an explicit Play request, preventing startup from ever autoplaying.
 
     # ------------------------------------------------------------------ folder
     def _validate_music_folder(self) -> None:
@@ -4146,6 +3930,9 @@ class MainWindow(QMainWindow):
         self.choose_music_folder(initial=True)
 
     def choose_music_folder(self, initial: bool = False) -> None:
+        if self.scan_running:
+            self.statusBar().showMessage("Дождись завершения текущего сканирования.", 5000)
+            return
         start = str(
             self.music_folder
             if self._music_folder_configured
@@ -4158,6 +3945,7 @@ class MainWindow(QMainWindow):
             if initial:
                 self.statusBar().showMessage("Папка с музыкой не выбрана")
             return
+        self._play_after_vlc_init = False
         self._finish_listening_session(completed=False)
         if self.player is not None:
             try:
@@ -4168,6 +3956,7 @@ class MainWindow(QMainWindow):
         self.current_path = ""
         self.track_duration = 0
         self.queue = []
+        self._unavailable_queue_items.clear()
         self.queue_index = -1
         self.history = []
         self.history_pos = -1
@@ -4176,6 +3965,7 @@ class MainWindow(QMainWindow):
         self.player_bar.set_queue([], -1)
         self._player_media_path = ""
         self.home.set_now_playing(None)
+        self.overview.set_track(None)
         self.album_page.track_list.set_playing_path(None)
         self.library.set_playing(None)
 
@@ -4184,8 +3974,9 @@ class MainWindow(QMainWindow):
         self.settings["music_folder"] = str(self.music_folder)
         save_settings(self.settings)
         self.sidebar.set_music_path(self.music_folder)
-        self.album_page.music_folder = self.music_folder
-        self.library.music_folder = self.music_folder
+        for page in (self.album_page, self.library, self.favorites_page):
+            page.music_folder = self.music_folder
+            page.track_list.music_folder = self.music_folder
         self._reset_library_views()
         self.start_scan()
 
@@ -4223,7 +4014,7 @@ class MainWindow(QMainWindow):
 
         if count > 0 and same_root_hint:
             self.home.load_albums("Количество треков", True)
-            self.library.refresh("")
+            self.library.invalidate_results()
             self._select_first_track()
             self.statusBar().showMessage("Библиотека загружена; проверяем изменения…")
             self.start_scan(silent=True)
@@ -4313,6 +4104,8 @@ class MainWindow(QMainWindow):
             overlay.deleteLater()
 
     def _scan_finished(self, success: int, failed: int) -> None:
+        if self._closing:
+            return
         was_silent = self.scan_silent
         self.scan_running = False
         self.scan_silent = False
@@ -4327,19 +4120,27 @@ class MainWindow(QMainWindow):
             # Avoid constructing a potentially huge album grid while it is hidden.
             self.home._loaded_once = False
 
-        query = self.search_header.edit.text().strip() if self.sidebar.btn_search.isChecked() else ""
-        self.library.refresh(query)
+        self.library.reload_genres()
+        self.library.invalidate_results()
         self.library.set_playing(self.current_path)
+        self.favorites_page.refresh()
+        self.favorites_page.set_playing(self.current_path)
         if current_page is self.album_page and self.album_page.album_id is not None:
             self.album_page.load(self.album_page.album_id)
             self.album_page.track_list.set_playing_path(self.current_path)
         if current_page is self.history_page:
             self.history_page.refresh()
+        if current_page is self.artists_page:
+            self.show_artists()
+        if current_page is self.genres_page:
+            self.show_genres()
+        if current_page is self.playlists_page:
+            self.playlists_page.refresh()
         if not self.current_track or not self.current_path or not Path(self.current_path).is_file():
             self._select_first_track()
 
         self._cover_repair_task = self._make_cover_repair_task()
-        QThreadPool.globalInstance().start(self._cover_repair_task)
+        QThreadPool.globalInstance().start(self._cover_repair_task, -2)
 
         summary = f"Библиотека готова: {success:,} треков".replace(",", " ")
         if failed:
@@ -4368,26 +4169,338 @@ class MainWindow(QMainWindow):
         self._cover_repair_task = None
         if repaired:
             COVER_CACHE.clear()
-            if self.stack.currentWidget() is self.home:
+            current_page = self.stack.currentWidget()
+            if current_page is self.home:
                 mode, reverse = self.home.sort.current()
                 self.home.load_albums(mode, reverse)
-            self.statusBar().showMessage(f"Обложки восстановлены: {repaired}", 4000)
+            else:
+                self.home._loaded_once = False
+            # Re-query all views whose album-level cover paths may have changed.
+            self.library.invalidate_results()
+            self.library.set_playing(self.current_path)
+            if current_page is self.album_page and self.album_page.album_id is not None:
+                self.album_page.load(self.album_page.album_id)
+                self.album_page.track_list.set_playing_path(self.current_path)
+            if self.current_track:
+                album_info = fetch_album_info(int(self.current_track.get("album_id") or 0))
+                self.current_track["cover_path"] = album_info.get("cover_path", "") if album_info else ""
+                for queued_track in self.queue:
+                    if (
+                        queued_track.get("artist") == self.current_track.get("artist")
+                        and queued_track.get("album") == self.current_track.get("album")
+                    ):
+                        queued_track["cover_path"] = self.current_track["cover_path"]
+                self.player_bar.set_track(self.current_track)
+                self.home.set_now_playing(self.current_track)
+            self.statusBar().showMessage(
+                f"Обложки восстановлены из метаданных: {repaired} альбомов", 7000
+            )
+        else:
+            self.statusBar().showMessage(
+                "Проверка обложек завершена: встроенные изображения не обнаружены.", 7000
+            )
+
+    def start_online_cover_repair(self) -> None:
+        if self._cover_repair_task is not None:
+            self._cover_repair_task.cancel()
+        if self._online_cover_repair_task is not None:
+            self._online_cover_repair_task.cancel()
+            self.home.online_covers_button.setEnabled(False)
+            self.home.online_covers_button.setText("Останавливаем…")
+            return
+        button = self.home.online_covers_button
+        button.setEnabled(True)
+        button.setText("Остановить поиск")
+        self.statusBar().showMessage("Ищем недостающие обложки в MusicBrainz / Cover Art Archive…")
+        task = OnlineCoverRepairTask()
+        self._online_cover_repair_task = task
+        task.signals.progress.connect(self._online_cover_progress)
+        task.signals.finished.connect(self._online_cover_finished)
+        task.signals.error.connect(self._online_cover_error)
+        QThreadPool.globalInstance().start(task, -2)
+
+    def _online_cover_progress(self, current: int, total: int, album_label: str) -> None:
+        self.statusBar().showMessage(
+            f"Поиск обложек: {current:,}/{total:,} · {album_label}".replace(",", " ")
+        )
+
+    def _online_cover_finished(self, found: int, misses: int, total: int, cancelled: bool) -> None:
+        self._online_cover_repair_task = None
+        button = self.home.online_covers_button
+        button.setEnabled(True)
+        button.setText("Обложки онлайн")
+        if found:
+            COVER_CACHE.clear()
+            mode, reverse = self.home.sort.current()
+            self.home.load_albums(mode, reverse)
+            self.library.refresh(
+                self.search_header.edit.text().strip()
+                if self.sidebar.btn_search.isChecked() else ""
+            )
+            self.library.set_playing(self.current_path)
+            if self.album_page.album_id is not None and self.stack.currentWidget() is self.album_page:
+                self.album_page.load(self.album_page.album_id)
+                self.album_page.track_list.set_playing_path(self.current_path)
+            if self.current_track:
+                conn = db_connect()
+                try:
+                    cover_row = conn.execute(
+                        "SELECT cover_path FROM albums WHERE artist=? AND album_name=?",
+                        (self.current_track.get("artist"), self.current_track.get("album")),
+                    ).fetchone()
+                finally:
+                    conn.close()
+                self.current_track["cover_path"] = cover_row[0] if cover_row and cover_row[0] else ""
+                for queued_track in self.queue:
+                    if (
+                        queued_track.get("artist") == self.current_track.get("artist")
+                        and queued_track.get("album") == self.current_track.get("album")
+                    ):
+                        queued_track["cover_path"] = self.current_track["cover_path"]
+                self.home.set_now_playing(self.current_track)
+                self.player_bar.set_track(self.current_track)
+        if total == 0:
+            message = "Все альбомы уже с обложками или недавно проверялись онлайн."
+        elif cancelled:
+            message = f"Поиск остановлен: найдено {found}, не найдено {misses}, обработано {total}."
+        else:
+            message = f"Поиск обложек завершён: найдено {found}, не найдено {misses} (проверено {total})."
+        self.statusBar().showMessage(message, 10000)
+
+    def _online_cover_error(self, message: str) -> None:
+        self._online_cover_repair_task = None
+        button = self.home.online_covers_button
+        button.setEnabled(True)
+        button.setText("Обложки онлайн")
+        self.statusBar().showMessage(f"Не удалось выполнить поиск обложек: {message}", 10000)
 
     # ---------------------------------------------------------------- navigation
-    def show_home(self) -> None:
-        self.stack.setCurrentWidget(self.library)
-        self.sidebar.set_active(self.sidebar.btn_home)
+    def _clear_search(self) -> None:
         self.search_header._timer.stop()
         self.search_header.edit.blockSignals(True)
         self.search_header.edit.clear()
         self.search_header.edit.blockSignals(False)
+
+    def show_home(self) -> None:
+        self._clear_search()
+        self.stack.setCurrentWidget(self.overview)
+        self.sidebar.set_active(self.sidebar.btn_home)
+        self.overview.set_track(self.current_track)
+        self.overview.set_playing(self.player_bar.play_btn._playing)
+        self._refresh_recent()
+
+    def _refresh_recent(self) -> None:
+        try:
+            self.overview.set_recent(fetch_listening_view("История", limit=20))
+        except sqlite3.Error:
+            self.overview.set_recent([], error=True)
+
+    def _show_track_filter(self, button, title, *, artist="", genres=None) -> None:
+        self._clear_search()
+        self.library.set_filter(title, artist=artist, genres=genres)
         self.library.refresh("")
         self.library.set_playing(self.current_path)
-        self.home.set_now_playing(self.current_track)
+        self.stack.setCurrentWidget(self.library)
+        self.sidebar.set_active(button)
 
     def show_library(self) -> None:
-        # Backwards-compatible alias for the primary tracks page.
-        self.show_home()
+        self._show_track_filter(self.sidebar.btn_tracks, "Все композиции")
+
+    def show_artists(self) -> None:
+        self._clear_search()
+        self.stack.setCurrentWidget(self.artists_page)
+        self.sidebar.set_active(self.sidebar.btn_artists)
+        try:
+            self.artists_page.load([
+                (artist["name"], f"Треков {artist['track_count']}", artist["name"])
+                for artist in library.fetch_artists(db_connect)
+            ])
+        except sqlite3.Error:
+            self.artists_page.load([], error=True)
+
+    def show_artist_tracks(self, artist) -> None:
+        self._show_track_filter(self.sidebar.btn_artists, artist, artist=artist)
+
+    def show_genres(self) -> None:
+        self._clear_search()
+        self.stack.setCurrentWidget(self.genres_page)
+        self.sidebar.set_active(self.sidebar.btn_genres)
+        try:
+            self.genres_page.load([
+                (label, "", values) for label, values in genre_display_options(fetch_genres())
+            ])
+        except sqlite3.Error:
+            self.genres_page.load([], error=True)
+
+    def show_genre_tracks(self, genres) -> None:
+        genres = tuple(genres)
+        self._show_track_filter(self.sidebar.btn_genres, genre_display_name(genres[0]), genres=genres)
+
+    def show_playlists(self) -> None:
+        self._clear_search()
+        self.stack.setCurrentWidget(self.playlists_page)
+        self.sidebar.set_active(self.sidebar.btn_playlists)
+        self.playlists_page.refresh()
+
+    def create_playlist(self) -> str:
+        name, accepted = QInputDialog.getText(self, "Новый плейлист", "Название")
+        if not accepted:
+            return ""
+        try:
+            with closing(db_connect()) as conn:
+                playlist_id = playlists.create_playlist(conn, name)
+        except (ValueError, sqlite3.Error) as exc:
+            self.statusBar().showMessage(str(exc), 6000)
+            return ""
+        self.playlists_page.refresh(playlist_id)
+        return playlist_id
+
+    def rename_playlist(self) -> None:
+        playlist_id, old_name = self.playlists_page.selected_playlist()
+        name, accepted = QInputDialog.getText(self, "Переименовать плейлист", "Название", text=old_name)
+        if accepted:
+            self._edit_playlist(playlists.rename_playlist, playlist_id, name)
+
+    def delete_playlist(self) -> None:
+        playlist_id, name = self.playlists_page.selected_playlist()
+        answer = QMessageBox.question(
+            self, "Удалить плейлист", f"Удалить плейлист «{name}»?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if answer == QMessageBox.StandardButton.Yes:
+            self._edit_playlist(playlists.delete_playlist, playlist_id)
+
+    def remove_playlist_track(self) -> None:
+        self._edit_playlist(
+            playlists.remove_track, self.playlists_page.selected_playlist()[0], self.playlists_page.selected_media()
+        )
+
+    def move_playlist_track(self, direction) -> None:
+        media_id = self.playlists_page.selected_media()
+        self._edit_playlist(
+            playlists.move_track, self.playlists_page.selected_playlist()[0], media_id, direction, media_id=media_id
+        )
+
+    def _edit_playlist(self, operation, playlist_id, *args, media_id="") -> None:
+        try:
+            with closing(db_connect()) as conn:
+                operation(conn, playlist_id, *args)
+            self.playlists_page.refresh(playlist_id, media_id)
+        except (ValueError, sqlite3.Error) as exc:
+            self.statusBar().showMessage(f"Не удалось изменить плейлист: {exc}", 6000)
+
+    def add_to_playlist(self, track) -> None:
+        if not track:
+            return
+        try:
+            if not track.get("media_id"):
+                track = library.find_history_track(db_connect, track.get("file_path", "")) or track
+            media_id = track.get("media_id")
+            if not media_id:
+                self.statusBar().showMessage("Дождись завершения сканирования этого трека.", 5000)
+                return
+            with closing(db_connect()) as conn:
+                lists = playlists.list_playlists(conn)
+            menu = QMenu(self)
+            new_list = menu.addAction("Новый плейлист…")
+            if lists:
+                menu.addSeparator()
+            actions = {menu.addAction(name): playlist_id for playlist_id, name, _ in lists}
+            action = menu.exec(QCursor.pos())
+            if not action:
+                return
+            playlist_id = self.create_playlist() if action == new_list else actions[action]
+            if playlist_id:
+                with closing(db_connect()) as conn:
+                    playlists.add_track(
+                        conn, playlist_id, media_id, track["track_name"],
+                        track.get("track_artist") or track["artist"],
+                    )
+                self.playlists_page.refresh(playlist_id, media_id)
+                self.statusBar().showMessage("Трек есть в плейлисте.", 3500)
+        except sqlite3.Error as exc:
+            self.statusBar().showMessage(f"Не удалось добавить трек: {exc}", 5000)
+
+    def play_playlist(self, row: int) -> None:
+        tracks = [track for _, _, _, track in self.playlists_page.tracks if track is not None]
+        if row >= 0:
+            selected = self.playlists_page.tracks[row][3]
+            if selected is None:
+                self.statusBar().showMessage("Файл из плейлиста пока недоступен.", 5000)
+                return
+            index = tracks.index(selected)
+        else:
+            index = 0
+        self._set_queue(tracks, index, False)
+
+    def show_profile_menu(self) -> None:
+        menu = QMenu(self)
+        export_action = menu.addAction("Экспортировать профиль…")
+        import_action = menu.addAction("Импортировать профиль…")
+        motion_options = {}
+        if self._lunar:
+            motion = menu.addMenu("Движение")
+            for mode, title in (("full", "Полное"), ("reduced", "Сниженное"), ("off", "Выключено")):
+                action = motion.addAction(title)
+                action.setCheckable(True)
+                action.setChecked(mode == self._lunar_motion)
+                motion_options[action] = mode
+        button = self.sidebar.btn_profile
+        chosen = menu.exec(button.mapToGlobal(button.rect().bottomLeft()))
+        if chosen in (export_action, import_action):
+            self._start_profile_transfer(importing=chosen == import_action)
+        elif chosen in motion_options:
+            self._set_lunar_motion(motion_options[chosen])
+            self.settings["lunar_motion"] = self._lunar_motion
+            self._settings_timer.start()
+
+    def _start_profile_transfer(self, *, importing: bool) -> None:
+        if self._profile_task is not None:
+            return
+        if importing:
+            path, _ = QFileDialog.getOpenFileName(self, "Импорт профиля", "", "Профиль Music Local (*.json)")
+        else:
+            path, _ = QFileDialog.getSaveFileName(
+                self, "Экспорт профиля", str(Path.home() / "music-local-profile.json"), "Профиль Music Local (*.json)"
+            )
+        if not path:
+            return
+        profile_path = Path(path)
+        if not importing and (profile_path.suffix.lower() != ".json" or
+                              profile_path.resolve() in {SETTINGS_PATH.resolve(), QUEUE_PATH.resolve()}):
+            self.statusBar().showMessage("Выбери отдельный файл профиля с расширением .json.", 6000)
+            return
+        operation = transfer.import_profile if importing else transfer.export_profile
+        task = ProfileTask(db_connect, operation, profile_path, importing)
+        task.signals.finished.connect(self._profile_transfer_finished)
+        self._profile_task = task
+        self.sidebar.btn_profile.setEnabled(False)
+        self.statusBar().showMessage("Переносим пользовательские данные…")
+        QThreadPool.globalInstance().start(task)
+
+    def _profile_transfer_finished(self, importing, result, error) -> None:
+        self._profile_task = None
+        self.sidebar.btn_profile.setEnabled(True)
+        if error:
+            self.statusBar().showMessage("Не удалось перенести данные.", 5000)
+            QMessageBox.warning(self, "Перенос данных профиля", error)
+            return
+        if importing:
+            self.favorites_page.refresh()
+            self.library.refresh()
+            self.playlists_page.refresh()
+            if self.stack.currentWidget() is self.overview:
+                self.show_home()
+            elif self.stack.currentWidget() is self.history_page:
+                self.history_page.refresh()
+            elif self.stack.currentWidget() is self.yearly_recap_page:
+                self.load_yearly_recap(self.yearly_recap_page.selected_year())
+        action = "Импортировано" if importing else "Экспортировано"
+        self.statusBar().showMessage(
+            f"{action} · избранное {result['favorites']} · плейлисты {result['playlists']} · "
+            f"сессии {result['history']}", 9000,
+        )
 
     def show_albums(self) -> None:
         self.stack.setCurrentWidget(self.home)
@@ -4402,22 +4515,162 @@ class MainWindow(QMainWindow):
         self.sidebar.set_active(self.sidebar.btn_history)
         self.history_page.refresh()
 
-    def play_history_path(self, path: str) -> None:
-        if not path or not Path(path).is_file():
-            self.statusBar().showMessage("Файл из истории больше не найден на диске", 5000)
+    def show_yearly_recap(self) -> None:
+        self.stack.setCurrentWidget(self.yearly_recap_page)
+        self.sidebar.set_active(self.sidebar.btn_yearly)
+        self.load_yearly_recap(self.yearly_recap_page.selected_year())
+
+    def load_yearly_recap(self, year: Optional[int] = None) -> None:
+        self._yearly_recap_generation += 1
+        generation = self._yearly_recap_generation
+        self.yearly_recap_page.set_loading()
+        task = YearlyRecapTask(generation, year)
+        self._yearly_recap_task = task
+        task.signals.finished.connect(self._yearly_recap_loaded)
+        QThreadPool.globalInstance().start(task, 1)
+
+    def _yearly_recap_loaded(
+        self,
+        generation: int,
+        year: int,
+        years: list,
+        data: dict,
+        error: str,
+    ) -> None:
+        if generation != self._yearly_recap_generation:
             return
-        tracks = fetch_all_tracks(self.music_folder, "Название", False)
-        key = os.path.normcase(os.path.abspath(path))
-        for index, track in enumerate(tracks):
-            if os.path.normcase(os.path.abspath(track.get("file_path", ""))) == key:
-                self._set_queue(tracks, index, False)
-                return
+        self._yearly_recap_task = None
+        if error:
+            self.yearly_recap_page.set_error(error)
+            self.statusBar().showMessage(f"Не удалось подготовить итоги года: {error}", 7000)
+            return
+        self.yearly_recap_page.set_years(years, year)
+        self.yearly_recap_page.set_data(data)
+        if data.get("has_data"):
+            self.statusBar().showMessage(f"Итоги прослушиваний за {year} год готовы.", 4000)
+        else:
+            self.statusBar().showMessage(f"За {year} год пока нет сохранённых прослушиваний.", 5000)
+
+    def _start_yearly_recap_playback(self, data: dict) -> None:
+        if not data or not data.get("has_data"):
+            return
+        if not self._music_folder_configured or not self.music_folder.exists():
+            self.yearly_recap_page.playback_note.setText(
+                "Выбери доступную папку с музыкой, чтобы включить песни из итогов."
+            )
+            return
+
+        playable = []
+        root = self.music_folder.resolve()
+        for item in data.get("top_tracks") or []:
+            track = dict(item)
+            raw_path = str(track.get("file_path") or "")
+            if not raw_path:
+                continue
+            try:
+                path = Path(raw_path).resolve()
+                if not path.is_file():
+                    continue
+                relative = path.relative_to(root)
+            except (OSError, ValueError):
+                continue
+            track["file_path"] = str(path)
+            track["relative_path"] = relative.as_posix()
+            if str(track.get("track_key", "")).startswith(MEDIA_PREFIX):
+                track["media_id"] = track["track_key"]
+            track["track_name"] = track.get("track_name") or "Неизвестный трек"
+            track["track_artist"] = track.get("track_artist") or track.get("artist") or "Неизвестный исполнитель"
+            track["artist"] = track.get("artist") or track["track_artist"]
+            track["album"] = track.get("album") or "Без названия"
+            track["cover_path"] = track.get("cover_path") or ""
+            playable.append(track)
+
+        if not playable:
+            self.yearly_recap_page.playback_note.setText(
+                "Итоги готовы, но файлы из годовой подборки не найдены в выбранной папке."
+            )
+            self.statusBar().showMessage(
+                "Не удалось запустить фоновую подборку: локальные файлы не найдены.",
+                6000,
+            )
+            return
+
+        self._set_queue(playable, 0, False)
+        self.yearly_recap_page.playback_note.setText(
+            f"В фоне играет годовая подборка · {len(playable)} треков."
+        )
+        self.statusBar().showMessage(
+            f"Запущена годовая подборка: {len(playable)} самых прослушиваемых треков.",
+            5000,
+        )
+
+    def show_favorites(self) -> None:
+        self.stack.setCurrentWidget(self.favorites_page)
+        self.sidebar.set_active(self.sidebar.btn_favorites)
+        self.favorites_page.refresh()
+        self.favorites_page.set_playing(self.current_path)
+
+    def show_now_playing(self) -> None:
+        if self.stack.currentWidget() is self.now_playing_page:
+            return
+        self._now_playing_return_widget = self.stack.currentWidget()
+        self._now_playing_return_button = next(
+            (button for button in (
+                self.sidebar.btn_home, self.sidebar.btn_collection, self.sidebar.btn_history,
+                self.sidebar.btn_yearly, self.sidebar.btn_search, self.sidebar.btn_favorites,
+                self.sidebar.btn_tracks, self.sidebar.btn_artists, self.sidebar.btn_genres, self.sidebar.btn_playlists
+            ) if button.isChecked()),
+            None
+        )
+        self.now_playing_page.set_track(
+            self.current_track, self.player_bar.current_ms, self.player_bar.total_ms,
+            self.player_bar.play_btn._playing
+        )
+        self.stack.setCurrentWidget(self.now_playing_page)
+        self.sidebar.set_active(None)
+        if self._lunar and self._lunar_motion == "full" and self.current_track:
+            self._cover_transition.fly(self.player_bar.cover, self.now_playing_page.cover)
+
+    def back_from_now_playing(self) -> None:
+        target = getattr(self, "_now_playing_return_widget", None)
+        if target is None or target is self.now_playing_page:
+            self.show_home()
+            return
+        self.stack.setCurrentWidget(target)
+        self.sidebar.set_active(getattr(self, "_now_playing_return_button", None))
+        if self._lunar and self._lunar_motion == "full" and self.current_track:
+            self._cover_transition.fly(self.now_playing_page.cover, self.player_bar.cover)
+
+    def play_favorites_all(self) -> None:
+        self._set_queue(fetch_favorite_tracks(self.music_folder), 0, False)
+
+    def shuffle_favorites(self) -> None:
+        tracks = fetch_favorite_tracks(self.music_folder)
+        random.shuffle(tracks)
+        self._set_queue(tracks, 0, True)
+
+    def play_favorite_index(self, index: int) -> None:
+        if self.favorites_page.results:
+            self._set_queue(self.favorites_page.results, index, False)
+
+    def play_history_path(self, path: str) -> None:
+        try:
+            track = library.find_history_track(db_connect, path)
+        except sqlite3.Error:
+            track = None
+        if track and Path(resolve_track_path(track, self.music_folder)).is_file():
+            tracks = fetch_all_tracks(self.music_folder, "Название", False)
+            for index, candidate in enumerate(tracks):
+                if candidate["id"] == track["id"]:
+                    self._set_queue(tracks, index, False)
+                    return
         self.statusBar().showMessage(
             "Этот трек не входит в текущую библиотеку. Обнови папку музыки или выполни сканирование.",
             7000,
         )
 
     def show_search(self) -> None:
+        self.library.set_filter("Поиск")
         self.stack.setCurrentWidget(self.library)
         self.sidebar.set_active(self.sidebar.btn_search)
         self.search_header.edit.setFocus()
@@ -4425,6 +4678,14 @@ class MainWindow(QMainWindow):
         self.library.set_playing(self.current_path)
 
     def search_now(self, query: str) -> None:
+        if not self.sidebar.btn_search.isChecked():
+            self.library.set_filter("Поиск")
+        query = str(query or "").strip()
+        self.search_header._timer.stop()
+        self.search_header.edit.blockSignals(True)
+        if self.search_header.edit.text() != query:
+            self.search_header.edit.setText(query)
+        self.search_header.edit.blockSignals(False)
         self.stack.setCurrentWidget(self.library)
         self.sidebar.set_active(self.sidebar.btn_search)
         self.library.refresh(query)
@@ -4433,6 +4694,12 @@ class MainWindow(QMainWindow):
 
     def home_sort_changed(self, mode: str, reverse: bool) -> None:
         self.home.load_albums(mode, reverse)
+
+    def _open_album_from_link(self, album_id: int, album_name: str = "") -> None:
+        if album_id:
+            self.show_album(album_id)
+        elif album_name:
+            self.search_now(album_name)
 
     def show_album(self, album_id: int) -> None:
         self.album_page.load(album_id)
@@ -4467,7 +4734,14 @@ class MainWindow(QMainWindow):
         tracks = [self._normalise_track(track) for track in tracks]
         if not tracks:
             return
+        self._resume_position_pending = 0
+        self.settings["last_position_ms"] = 0
         self.queue = tracks
+        self._unavailable_queue_items.clear()
+        try:
+            playback_queue.save_queue(QUEUE_PATH, self.music_folder, tracks)
+        except OSError as exc:
+            self.statusBar().showMessage(f"Не удалось сохранить очередь: {exc}", 5000)
         self.queue_index = max(0, min(index, len(tracks) - 1))
         self.history = [self.queue_index]
         self.history_pos = 0
@@ -4510,55 +4784,63 @@ class MainWindow(QMainWindow):
     def _ensure_player(self) -> bool:
         if self.player is not None and self.vlc_instance is not None:
             return True
+        if self._vlc_init_completed and self.vlc_instance is not None:
+            try:
+                self.player = VlcAudioEngine(self.vlc_instance, self._log_playback_timing)
+                self.player.set_volume(int(self.player_bar.volume_slider.value()))
+                return True
+            except Exception as exc:
+                if self.player is not None:
+                    self.player.release()
+                    self.player = None
+                self.vlc_instance.release()
+                self.vlc_instance = None
+                self._vlc_init_completed = False
+                QMessageBox.warning(self, "Не удалось запустить аудиодвижок", str(exc))
+                return False
+        return False
 
-        if vlc is None:
-            details = str(VLC_IMPORT_ERROR or "модуль python-vlc не найден")
-            QMessageBox.warning(
-                self,
-                "Воспроизведение недоступно",
-                "Не удалось загрузить python-vlc.\n\n"
-                f"{details}\n\n"
-                "Установите зависимости проекта и VLC Media Player, "
-                "либо используйте EXE-сборку с libVLC."
-            )
-            return False
+    def _request_vlc_initialization(self) -> None:
+        if self._vlc_init_pending or self._vlc_init_completed:
+            return
+        self._vlc_init_started_at = time.perf_counter()
 
-        instance = None
-        player = None
-        try:
-            instance = vlc.Instance("--no-video")
-            if instance is None:
-                raise RuntimeError("libVLC не создал экземпляр проигрывателя")
-            player = instance.media_player_new()
-            if player is None:
-                raise RuntimeError("libVLC не создал медиаплеер")
+        self._vlc_init_pending = True
+        self.statusBar().showMessage("Первый запуск аудиодвижка — подготовка в фоне…", 0)
+        task = VLCInitTask()
+        self._vlc_init_task = task
+        task.signals.finished.connect(self.vlc_init_completed)
+        QThreadPool.globalInstance().start(task, 2)
 
-            player.audio_set_volume(int(self.player_bar.volume_slider.value()))
-            self.vlc_instance = instance
-            self.player = player
-            return True
-        except Exception as exc:
-            # Release partially created native resources before allowing a retry.
-            if player is not None:
-                try:
-                    player.release()
-                except Exception:
-                    pass
+    def _on_vlc_init_completed(self, instance, error) -> None:
+        self._vlc_init_pending = False
+        self._vlc_init_task = None
+        if self._closing:
             if instance is not None:
-                try:
-                    instance.release()
-                except Exception:
-                    pass
-            self.vlc_instance = None
-            self.player = None
+                instance.release()
+            return
+        if error is not None or instance is None:
+            self.statusBar().clearMessage()
             QMessageBox.warning(
-                self,
-                "Не удалось запустить аудиодвижок",
-                f"{exc}\n\n"
-                "Проверь, что VLC Media Player установлен или рядом с приложением "
-                "есть папка vlc с libVLC и plugins."
+                self, "Не удалось запустить аудиодвижок",
+                f"{error or 'libVLC did not initialize'}\n\n"
+                "Проверь, что рядом с программой есть VLC и папка plugins."
             )
-            return False
+            return
+        self.vlc_instance = instance
+        self._vlc_init_completed = True
+        init_ms = (
+            (time.perf_counter() - self._vlc_init_started_at) * 1000
+            if getattr(self, "_vlc_init_started_at", None) is not None
+            else 0.0
+        )
+        self._log_playback_timing("vlc_engine_initialization", init_ms)
+        self.statusBar().showMessage("Аудиодвижок готов.", 2500)
+        # Only continue into playback when initialization was requested by an
+        # explicit Play action. Startup never initializes VLC or autoplays.
+        if self._play_after_vlc_init:
+            self._play_after_vlc_init = False
+            self._start_current_after_vlc_ready()
 
     def _start_current(self) -> None:
         if not (0 <= self.queue_index < len(self.queue)):
@@ -4566,45 +4848,88 @@ class MainWindow(QMainWindow):
         track = self.queue[self.queue_index]
         path = resolve_track_path(track, self.music_folder)
         if not path or not Path(path).is_file():
-            self.statusBar().showMessage(f"Файл не найден: {path}", 5000)
-            self.play_next()
+            self._skip_failed_track("Файл больше недоступен")
             return
-
-        self._finish_listening_session(completed=False)
-        if not self._ensure_player():
+        if self.player is None and not self._vlc_init_completed:
+            self._play_after_vlc_init = True
+            self._request_vlc_initialization()
             return
+        self._start_current_after_vlc_ready()
 
+    def _log_playback_timing(self, stage: str, elapsed_ms: float) -> None:
         try:
+            log_dir = APP_DIR / "logs"
+            log_dir.mkdir(parents=True, exist_ok=True)
+            log_path = log_dir / "playback.log"
+            with log_path.open("a", encoding="utf-8") as log:
+                log.write(
+                    f"{datetime.now().isoformat(timespec='milliseconds')} "
+                    f"{stage}: {elapsed_ms:.1f} ms\n"
+                )
+        except Exception:
+            pass
+
+    def _start_current_after_vlc_ready(self) -> None:
+        if not (0 <= self.queue_index < len(self.queue)):
+            return
+        track = self.queue[self.queue_index]
+        path = resolve_track_path(track, self.music_folder)
+        if not path or not Path(path).is_file():
+            self._skip_failed_track("Файл больше недоступен")
+            return
+        stage = time.perf_counter()
+        self._finish_listening_session(completed=False)
+        self._log_playback_timing("finish_session", (time.perf_counter() - stage) * 1000)
+        stage = time.perf_counter()
+        if not self._ensure_player():
+            self._log_playback_timing("ensure_player", (time.perf_counter() - stage) * 1000)
+            return
+        self._log_playback_timing("ensure_player", (time.perf_counter() - stage) * 1000)
+        try:
+            stage = time.perf_counter()
             self.player.stop()
-            media = self.vlc_instance.media_new(path)
-            self.player.set_media(media)
-            self.player.audio_set_volume(self.player_bar.volume_slider.value())
-            result = self.player.play()
-            if result == -1:
-                raise RuntimeError("VLC не смог начать воспроизведение")
+            self._log_playback_timing("player_stop", (time.perf_counter() - stage) * 1000)
+            self.player.load(path)
+            stage = time.perf_counter()
+            self.player.set_volume(self.player_bar.volume_slider.value())
+            self._log_playback_timing("set_volume", (time.perf_counter() - stage) * 1000)
+            stage = time.perf_counter()
+            self.player.play()
+            self._log_playback_timing("play_call", (time.perf_counter() - stage) * 1000)
             self._player_media_path = path
         except Exception as exc:
-            QMessageBox.warning(self, "Ошибка воспроизведения", str(exc))
+            self._skip_failed_track(f"Ошибка воспроизведения: {exc}")
             return
 
+        stage = time.perf_counter()
         track["file_path"] = path
         self.current_path = path
         self.current_track = track
         self.track_duration = int(track.get("duration_ms") or 0)
-
         self.player_bar.set_track(track)
+        start_position_ms = self._resume_position_pending
+        self.now_playing_page.set_track(
+            track, start_position_ms, self.track_duration, True
+        )
+        self.favorites_page.set_playing(path)
         self.player_bar.set_playing(True)
         self.player_bar.set_queue(self.queue, self.queue_index)
-        self.player_bar.set_progress(0, self.track_duration)
+        self.player_bar.set_progress(start_position_ms, self.track_duration)
+        self._last_progress_saved_ms = start_position_ms
         self.home.set_now_playing(track, playing=True)
+        self.overview.set_track(track)
+        self.overview.set_playing(True)
         self.album_page.track_list.set_playing_path(path)
         self.library.set_playing(path)
         self._begin_listening_session(track)
-
         self.settings["last_track_rel"] = track.get("relative_path", "")
+        self.settings["last_track_media_id"] = track.get("media_id", "")
+        if not self._resume_position_pending:
+            self.settings["last_position_ms"] = 0
         self.settings["shuffle"] = self.shuffle_enabled
         self.settings["repeat_mode"] = self.repeat_mode
         self._settings_timer.start()
+        self._log_playback_timing("post_playback_ui_and_session", (time.perf_counter() - stage) * 1000)
 
     def toggle_play_pause(self) -> None:
         if self.queue_index < 0:
@@ -4617,64 +4942,81 @@ class MainWindow(QMainWindow):
             self._start_current()
             return
         try:
-            state = self.player.get_state()
-            if state == vlc.State.Playing:
+            state = self.player.state()
+            if state == PlaybackState.PLAYING:
                 self.player.pause()
+                try:
+                    self.settings["last_track_rel"] = (self.current_track or {}).get("relative_path", "")
+                    self.settings["last_position_ms"] = max(0, int(self.player.position_ms()))
+                    self._last_progress_saved_ms = self.settings["last_position_ms"]
+                    self._settings_timer.start()
+                except Exception:
+                    pass
                 self.player_bar.set_playing(False)
                 self.home.now.set_playing(False)
+                self.now_playing_page.set_playing(False)
             else:
                 self.player.play()
                 self.player_bar.set_playing(True)
                 self.home.now.set_playing(True)
+                self.now_playing_page.set_playing(True)
         except Exception:
             try:
                 self.player.play()
                 self.player_bar.set_playing(True)
                 self.home.now.set_playing(True)
+                self.now_playing_page.set_playing(True)
             except Exception:
                 pass
 
-    def play_next(self) -> None:
+    def _skip_failed_track(self, reason: str) -> None:
+        index = self.queue_index
+        track = self.queue[index]
+        self._unavailable_queue_items.add(index)
+        self.statusBar().showMessage(f"{reason} · {track['track_name']}", 6000)
+        self._stop_playback()
+        queue = self.queue
+
+        def advance() -> None:
+            if self.queue is queue and self.queue_index == index:
+                self.play_next()
+
+        QTimer.singleShot(0, advance)
+
+    def _stop_playback(self) -> None:
+        self._finish_listening_session(completed=False)
+        self._player_media_path = ""
+        if self.player is not None:
+            self.player.stop()
+        self.player_bar.set_playing(False)
+        self.home.now.set_playing(False)
+        self.overview.set_playing(False)
+        self.now_playing_page.set_playing(False)
+
+    def play_next(self, *, ended: bool = False) -> None:
         if not self.queue:
             return
-        if self.repeat_mode == 2:
-            # Repeat-one is meaningful only after the selected track is loaded.
-            if self.player is None:
-                return
-            if self._player_media_path != self.current_path:
-                self._start_current()
-                return
-            self.player.set_time(0)
-            self.player.play()
-            self.player_bar.set_playing(True)
-            self.home.now.set_playing(True)
-            if not self._listening_active and self.current_track:
-                self._begin_listening_session(self.current_track)
+        if ended and self.repeat_mode == 2:
+            self._resume_position_pending = 0
+            self._start_current()
             return
 
-        if self.shuffle_enabled and len(self.queue) > 1:
-            choices = [index for index in range(len(self.queue)) if index != self.queue_index]
-            next_index = random.choice(choices)
-        else:
-            next_index = self.queue_index + 1
-
-        if next_index >= len(self.queue):
-            if self.repeat_mode == 1:
-                next_index = 0
-            else:
-                if self.player is not None:
-                    self.player.stop()
-                self.player_bar.set_playing(False)
-                self.home.now.set_playing(False)
-                return
-
-        self.queue_index = next_index
-        self.history = self.history[: self.history_pos + 1]
-        self.history.append(next_index)
+        index = playback_queue.next_index(
+            len(self.queue), self.queue_index, shuffle=self.shuffle_enabled,
+            wrap=self.repeat_mode == 1, unavailable=self._unavailable_queue_items,
+        )
+        if index is None:
+            self._stop_playback()
+            return
+        self._resume_position_pending = 0
+        self.queue_index = index
+        self.history = self.history[:self.history_pos + 1]
+        self.history.append(index)
         self.history_pos = len(self.history) - 1
         self._start_current()
 
     def play_previous(self) -> None:
+        self._resume_position_pending = 0
         if self.history_pos > 0:
             self.history_pos -= 1
             self.queue_index = self.history[self.history_pos]
@@ -4703,20 +5045,42 @@ class MainWindow(QMainWindow):
 
     def change_volume(self, value: int) -> None:
         if self.player is not None:
-            self.player.audio_set_volume(int(value))
+            self.player.set_volume(int(value))
         self.settings["volume"] = int(value)
         self._settings_timer.start()
 
     def seek_to(self, promille: int) -> None:
+        length = self.player_bar.total_ms or self.track_duration
+        self._seek_position_ms(int(length * max(0, min(1000, promille)) / 1000))
+
+    def _seek_position_ms(self, position: int) -> None:
+        if not self.current_track:
+            return
         try:
-            length = self.player.get_length()
-            if length > 0:
-                self.player.set_time(int(length * max(0, min(1000, promille)) / 1000))
+            active_media = self.player is not None and self._player_media_path == self.current_path
+            native_length = self.player.duration_ms() if active_media else 0
+            length = native_length if native_length > 0 else self.track_duration
+            if length <= 0:
+                return
+            position = max(0, min(length, position))
+            if active_media and native_length > 0:
+                self.player.seek(position)
+                self._resume_position_pending = 0
+            else:
+                # The restored track stays paused until the user presses Play.
+                self._resume_position_pending = position
+            self.player_bar.set_progress(position, length)
+            self.now_playing_page.set_progress(position, length, self.player_bar.play_btn._playing)
+            self.settings["last_position_ms"] = position
+            self._last_progress_saved_ms = position
+            self._settings_timer.start()
         except Exception:
             pass
 
     def on_queue_clicked(self, index: int) -> None:
         if 0 <= index < len(self.queue):
+            self._unavailable_queue_items.discard(index)
+            self._resume_position_pending = 0
             self.queue_index = index
             self.history = [index]
             self.history_pos = 0
@@ -4797,49 +5161,109 @@ class MainWindow(QMainWindow):
             except Exception:
                 pass
         self._player_media_path = ""
-        self.queue = [self._normalise_track(track) for track in tracks]
-        self.queue_index = 0
-        self.history = [0]
-        self.history_pos = 0
-        self.shuffle_enabled = False
-        self.player_bar.set_shuffle(False)
-        track = self.queue[0]
-        path = resolve_track_path(track, self.music_folder)
-        if not path or not Path(path).is_file():
+        restored = playback_queue.restore_queue(QUEUE_PATH, self.music_folder, tracks)
+        self.queue = [self._normalise_track(track) for track in (restored or tracks)]
+        self._unavailable_queue_items.clear()
+        saved_rel = self.settings.get("last_track_rel", "")
+        saved_media_id = self.settings.get("last_track_media_id", "")
+        saved_index = find_saved_track_index(self.queue, saved_rel)
+        if saved_media_id and (
+            saved_index < 0 or self.queue[saved_index].get("media_id") != saved_media_id
+        ):
+            saved_index = next(
+                (index for index, item in enumerate(self.queue) if item.get("media_id") == saved_media_id),
+                -1,
+            )
+
+        preferred = [saved_index] if saved_index >= 0 else []
+        path = ""
+        for index in chain(preferred, range(len(self.queue))):
+            if index in self._unavailable_queue_items:
+                continue
+            track = self.queue[index]
+            candidate = resolve_track_path(track, self.music_folder)
+            if candidate and Path(candidate).is_file():
+                self.queue_index = index
+                path = candidate
+                break
+            self._unavailable_queue_items.add(index)
+        if not path:
+            self.queue_index = -1
             return False
+
+        self.history = [self.queue_index]
+        self.history_pos = 0
+        self.player_bar.set_shuffle(self.shuffle_enabled)
 
         track["file_path"] = path
         self.current_path = path
         self.current_track = track
         self.track_duration = int(track.get("duration_ms") or 0)
         self.player_bar.set_track(track)
+        resume_ms = saved_resume_position_ms(
+            track.get("relative_path", ""),
+            track.get("relative_path", "") if self.queue_index == saved_index else "",
+            self.settings.get("last_position_ms", 0),
+            self.track_duration,
+        )
+        self._resume_position_pending = resume_ms
+        self._last_progress_saved_ms = resume_ms
+        self.now_playing_page.set_track(
+            track, resume_ms, self.track_duration, False
+        )
+        self.favorites_page.set_playing(path)
         self.player_bar.set_playing(False)
         self.player_bar.set_queue(self.queue, self.queue_index)
-        self.player_bar.set_progress(0, self.track_duration)
+        self.player_bar.set_progress(resume_ms, self.track_duration)
         self.home.set_now_playing(track, playing=False)
+        self.overview.set_track(track)
         self.album_page.track_list.set_playing_path(path)
         self.library.set_playing(path)
         self.settings["last_track_rel"] = track.get("relative_path", "")
+        self.settings["last_track_media_id"] = track.get("media_id", "")
+        self.settings["last_position_ms"] = resume_ms
         self._settings_timer.start()
         return True
 
     def _tick(self) -> None:
-        if not self.current_path or self.player is None:
+        if not self._player_media_path or self.player is None:
             return
         try:
-            state = self.player.get_state()
-            if state == vlc.State.Ended:
+            state = self.player.state()
+            if state == PlaybackState.ENDED:
                 self._finish_listening_session(completed=True)
-                self.play_next()
+                self.play_next(ended=True)
+                return
+            if state == PlaybackState.ERROR:
+                self._skip_failed_track("Аудиодвижок не смог прочитать файл")
                 return
 
-            current = max(0, self.player.get_time())
-            total = self.player.get_length()
+            current = max(0, self.player.position_ms())
+            if self._resume_position_pending > 0 and state == PlaybackState.PLAYING:
+                resume_at = self._resume_position_pending
+                self._resume_position_pending = 0
+                try:
+                    self.player.seek(resume_at)
+                    current = max(0, self.player.position_ms())
+                    if current < resume_at - 1000:
+                        current = resume_at
+                except Exception:
+                    current = resume_at
+            total = self.player.duration_ms()
             if total <= 0:
                 total = self.track_duration
             self.player_bar.set_progress(current, total)
-            is_playing = state == vlc.State.Playing
+            is_playing = state == PlaybackState.PLAYING
+            relative_path = str((self.current_track or {}).get("relative_path") or "")
+            if relative_path and is_playing and not self._resume_position_pending:
+                self.settings["last_track_rel"] = relative_path
+                self.settings["last_position_ms"] = current
+                if abs(current - self._last_progress_saved_ms) >= 1500:
+                    self._last_progress_saved_ms = current
+                    self._settings_timer.start()
             self.player_bar.set_playing(is_playing)
+            self.overview.set_playing(is_playing)
+            self.now_playing_page.set_progress(current, total, is_playing)
 
             if self._listening_active and is_playing:
                 now = time.monotonic()
@@ -4863,14 +5287,46 @@ class MainWindow(QMainWindow):
             pass
 
     # ---------------------------------------------------------------- favorites
-    def on_favorite_changed(self, track_id: int, value: bool) -> None:
-        if track_id:
-            try:
-                set_favorite(track_id, value)
-            except Exception:
-                pass
+    def _track_favorite_changed(self, track_id: int, value: bool) -> None:
+        if not track_id:
+            return
+        try:
+            updated = set_favorite(track_id, value)
+        except sqlite3.Error as exc:
+            self.statusBar().showMessage(f"Не удалось обновить избранное: {exc}", 5000)
+            return
+        for page_list in (self.library.track_list, self.album_page.track_list, self.favorites_page.track_list):
+            for track in page_list.tracks:
+                if track.get("id") in updated:
+                    track["favorite"] = value
+            for row in page_list.rows:
+                if row.track.get("id") in updated:
+                    row.set_favorite(value)
+        for track in self.queue:
+            if track.get("id") in updated:
+                track["favorite"] = value
+        if self.current_track and self.current_track.get("id") in updated:
+            self.current_track["favorite"] = value
+            for button in (self.now_playing_page.favorite, self.player_bar.favorite_btn):
+                button.blockSignals(True)
+                button.setChecked(value)
+                button.setToolTip("Убрать из избранного" if value else "Добавить в избранное")
+                button.blockSignals(False)
+        self.favorites_page.refresh()
+        self.favorites_page.set_playing(self.current_path)
+
+    def _current_favorite_changed(self, value: bool) -> None:
+        if self.current_track:
+            self._track_favorite_changed(int(self.current_track.get("id") or 0), value)
 
     # ---------------------------------------------------------------- utility
+    def _player_context_menu(self) -> None:
+        if self.current_track:
+            menu = QMenu(self.player_bar)
+            add = menu.addAction("Добавить в плейлист…")
+            if menu.exec(QCursor.pos()) == add:
+                self.add_to_playlist(self.current_track)
+
     def _open_current_folder(self) -> None:
         if not self.current_path:
             return
@@ -4914,15 +5370,15 @@ class MainWindow(QMainWindow):
             return
         if event.key() == Qt.Key.Key_Left:
             try:
-                current = max(0, self.player.get_time() - 5000)
-                self.player.set_time(current)
+                current = max(0, self.player.position_ms() - 5000)
+                self.player.seek(current)
             except Exception:
                 pass
             return
         if event.key() == Qt.Key.Key_Right:
             try:
-                current = max(0, self.player.get_time() + 5000)
-                self.player.set_time(current)
+                current = max(0, self.player.position_ms() + 5000)
+                self.player.seek(current)
             except Exception:
                 pass
             return
@@ -4936,420 +5392,75 @@ class MainWindow(QMainWindow):
 
     # ---------------------------------------------------------------- close
     def closeEvent(self, event) -> None:
+        self._closing = True
+        if self._lunar:
+            self._cover_transition.cancel()
+        self.content_background.set_ambient_enabled(False)
+        if self._scan_task is not None:
+            self._scan_task.cancel()
+        if self._online_cover_repair_task is not None:
+            self._online_cover_repair_task.cancel()
+        self.playback_timer.stop()
+        self._settings_timer.stop()
+        self.settings["shuffle"] = self.shuffle_enabled
+        self.settings["repeat_mode"] = self.repeat_mode
+        self.settings["maximized"] = self.isMaximized()
+        if self.current_track:
+            self.settings["last_track_rel"] = self.current_track.get("relative_path", "")
+            self.settings["last_track_media_id"] = self.current_track.get("media_id", "")
+            if self.player is not None and self._player_media_path and not self._resume_position_pending:
+                position = self.player.position_ms()
+                if position >= 0:
+                    self.settings["last_position_ms"] = position
+        if not self.isMaximized():
+            geometry = self.geometry()
+            self.settings["geometry"] = {
+                "x": geometry.x(), "y": geometry.y(), "w": geometry.width(), "h": geometry.height(),
+            }
         try:
-            self.settings["shuffle"] = self.shuffle_enabled
-            self.settings["repeat_mode"] = self.repeat_mode
-            if self.current_track:
-                self.settings["last_track_rel"] = self.current_track.get("relative_path", "")
-            if not self.isMaximized():
-                geometry = self.geometry()
-                self.settings["geometry"] = {
-                    "x": geometry.x(),
-                    "y": geometry.y(),
-                    "w": geometry.width(),
-                    "h": geometry.height(),
-                }
+            if self.queue and not QUEUE_PATH.is_file():
+                playback_queue.save_queue(QUEUE_PATH, self.music_folder, self.queue)
             save_settings(self.settings)
-            self.playback_timer.stop()
-            self._finish_listening_session(completed=False)
-            self._session_writer.wait_for_idle(timeout=0.35)
-            self._session_writer.shutdown()
-            if self.player is not None:
-                self.player.stop()
-            if self.vlc_instance is not None:
-                self.vlc_instance.release()
-        except Exception:
-            pass
-        super().closeEvent(event)
+        except OSError as exc:
+            print(f"Не удалось сохранить настройки: {exc}", file=sys.stderr)
 
-    # ---------------------------------------------------------------- style
-    def _apply_stylesheet(self) -> None:
-        self.setStyleSheet(
-            f"""
-            QWidget {{
-                background-color: transparent;
-                color: {TEXT};
-                font-family: "Segoe UI";
-                font-size: 13px;
-            }}
-            QMainWindow {{
-                background: {BG};
-                color: {TEXT};
-                font-family: "Segoe UI";
-                font-size: 13px;
-            }}
-            QLabel {{
-                background: transparent;
-            }}
-            QToolTip {{
-                background: #262628;
-                color: white;
-                border: 1px solid #3a3a3d;
-                border-radius: 11px;
-                padding: 9px 12px;
-                font-size: 13px;
-            }}
-            #Sidebar {{
-                background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
-                    stop:0 #111114, stop:1 #0c0c0f);
-                border-right: 1px solid #202023;
-            }}
-            #LogoMark {{
-                color: {ACCENT};
-                font-size: 32px;
-                font-weight: 800;
-            }}
-            #LogoText {{
-                color: white;
-                font-weight: 750;
-                letter-spacing: 2.5px;
-                font-size: 15px;
-            }}
-            #SidebarSub {{ color: {DIM}; font-size: 11px; }}
-            #SidebarCaption {{
-                color: #65656a;
-                font-size: 10px;
-                font-weight: 750;
-                letter-spacing: 1.3px;
-                padding: 0 10px 5px 10px;
-            }}
-            #SidebarPath {{
-                color: #85858d;
-                font-size: 10px;
-                padding: 7px 10px 0 42px;
-            }}
-            #SidebarStatus {{
-                color: #83bb50;
-                font-size: 11px;
-                padding: 0 10px;
-            }}
-            #SideButton {{
-                background: transparent;
-                border: 1px solid transparent;
-                border-radius: 17px;
-                color: #b4b4bc;
-                text-align: left;
-                padding: 0 18px;
-                font-size: 14px;
-            }}
-            #SideButton:hover {{
-                background: #171719;
-                border-color: #242427;
-                color: white;
-            }}
-            #SideButton:checked {{
-                background: qlineargradient(x1:0, y1:0, x2:1, y2:0,
-                    stop:0 #2b281b, stop:1 #1c1b17);
-                border-color: #3a3520;
-                color: {ACCENT};
-                font-weight: 650;
-            }}
-            #Content {{ background: transparent; }}
-            #PlayerBarContainer, #LibraryPage {{ background: transparent; }}
-            #SearchIcon {{ color: #b1b1b9; font-size: 28px; }}
-            #SearchField {{
-                background: #1c1c21;
-                border: 1px solid transparent;
-                border-radius: 27px;
-                color: white;
-                padding: 0 22px;
-                selection-background-color: #3a3a3d;
-                font-size: 15px;
-            }}
-            #SearchField:hover {{ background: #1b1b1c; }}
-            #SearchField:focus {{
-                background: #1c1c1f;
-                border-color: #4a4429;
-            }}
-            #HeaderStatus {{ color: #a0a0a9; font-size: 12px; min-width: 82px; }}
-            #PageTitle {{ font-size: 32px; font-weight: 850; color: white; }}
-            #PageTitleLarge {{ font-size: 34px; font-weight: 850; color: white; }}
-            #SectionTitle {{ font-size: 22px; font-weight: 800; color: white; }}
-            #MutedText {{ color: #c2c2c9; font-size: 12px; }}
-            #DimText {{ color: #a1a1a9; font-size: 12px; }}
-            #AccentCaption {{
-                color: {ACCENT};
-                font-size: 10px;
-                font-weight: 800;
-                letter-spacing: 1.4px;
-            }}
-            #HeroTitle {{ font-size: 28px; font-weight: 850; color: white; }}
-            #HeroArtist {{ font-size: 15px; font-weight: 700; color: #f0f0f3; }}
-            #HeroMeta {{ color: #b1b1b5; font-size: 11px; }}
-            #HeroMetaSecondary {{ color: #77777c; font-size: 10px; }}
-            #NowPlayingHero {{
-                background: qlineargradient(x1:0, y1:0, x2:1, y2:1,
-                    stop:0 #302b1d, stop:0.38 #222124, stop:1 #19191d);
-                border: 1px solid #61552b;
-                border-radius: 26px;
-            }}
-            #AlbumHero {{
-                background: qlineargradient(x1:0, y1:0, x2:1, y2:1,
-                    stop:0 #2c291e, stop:0.48 #202024, stop:1 #18181c);
-                border: 1px solid #51462a;
-                border-radius: 26px;
-            }}
-            #AlbumCard {{
-                background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
-                    stop:0 #222227, stop:1 #19191e);
-                border: 1px solid #51472b;
-                border-radius: 24px;
-            }}
-            #AlbumCard:hover {{
-                background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
-                    stop:0 #302c1c, stop:1 #222227);
-                border-color: #6a5d27;
-            }}
-            #AlbumCard QLabel {{
-                background: transparent;
-            }}
-            #AlbumPlayButton {{
-                background: {ACCENT};
-                color: #161616;
-                border: none;
-                border-radius: 26px;
-                font-size: 18px;
-                font-weight: 800;
-            }}
-            #AlbumPlayButton:hover {{ background: {ACCENT_HOVER}; }}
-            #AccentButton {{
-                background: {ACCENT};
-                color: #181818;
-                border: none;
-                border-radius: 19px;
-                padding: 14px 23px;
-                font-size: 15px;
-                font-weight: 800;
-            }}
-            #AccentButton:hover {{ background: {ACCENT_HOVER}; }}
-            #AccentButton:pressed {{ background: {ACCENT_PRESSED}; }}
-            #GhostButton {{
-                background: #252528;
-                color: #f4f4f5;
-                border: 1px solid #393940;
-                border-radius: 18px;
-                padding: 13px 20px;
-                font-size: 14px;
-            }}
-            #GhostButton:hover {{
-                background: #34332b;
-                border-color: #4b4323;
-                color: {ACCENT_HOVER};
-            }}
-            #Combo, #QueueCombo {{
-                background: #181819;
-                color: #e9e9eb;
-                border: 1px solid #28282a;
-                border-radius: 16px;
-                padding: 10px 14px;
-                min-height: 38px;
-                font-size: 14px;
-            }}
-            #Combo:hover, #QueueCombo:hover {{ border-color: #38383b; }}
-            #Combo QAbstractItemView, #QueueCombo QAbstractItemView {{
-                background: #1b1b1d;
-                color: white;
-                border: 1px solid #323235;
-                selection-background-color: #2b2b2e;
-                selection-color: {ACCENT};
-            }}
-            #IconButton {{
-                background: transparent;
-                color: #c0c0c8;
-                border: 1px solid transparent;
-                border-radius: 24px;
-            }}
-            #IconButton:hover {{ background: #29292f; border-color: #3a3a42; color: white; }}
-            #IconButton:checked {{ background: #332e1b; border-color: #665a2a; color: {ACCENT_HOVER}; }}
-            #IconButton[repeatActive="true"] {{ color: {ACCENT}; }}
-            #IconButton[repeatOne="true"] {{ background: #2a2926; color: {ACCENT}; }}
-            QToolButton#PlayerTransportButton {{
-                background: transparent;
-                color: #d5d5dc;
-                border: 1px solid transparent;
-                border-radius: 21px;
-                padding: 0;
-                font-size: 18px;
-                font-weight: 700;
-            }}
-            QToolButton#PlayerTransportButton:hover {{
-                background: #332e1b;
-                border-color: #665a2a;
-                color: {ACCENT_HOVER};
-            }}
-            QToolButton#PlayerTransportButton:pressed {{
-                background: #453b1e;
-                border-color: #8c792e;
-                color: white;
-            }}
-            QToolButton#PlayerPlayButton {{
-                background: {ACCENT};
-                color: #131313;
-                border: 1px solid #fff078;
-                border-radius: 29px;
-                padding: 0;
-                font-size: 22px;
-                font-weight: 800;
-            }}
-            QToolButton#PlayerPlayButton:hover {{ background: {ACCENT_HOVER}; }}
-            QToolButton#PlayerPlayButton:pressed {{ background: {ACCENT_PRESSED}; }}
-            #TableHeader {{ color: #77777f; font-size: 10px; text-transform: uppercase; letter-spacing: .8px; }}
-            #TrackRow {{
-                background: transparent;
-                border: 1px solid transparent;
-                border-radius: 12px;
-            }}
-            #TrackRow:hover {{
-                background: #222227;
-                border-color: #35353b;
-            }}
-            #TrackRow[playing="true"] {{
-                background: #2a271a;
-                border-color: #665b27;
-            }}
-            #RowNum {{ color: #85858c; font-size: 11px; }}
-            #RowYear {{ color: #85858c; font-size: 10px; }}
-            #RowListened {{ color: #a0a0a7; font-size: 11px; }}
-            #TrackRow[playing="true"] #RowListened {{ color: {ACCENT}; font-weight: 650; }}
-            #RowDuration {{ color: #b0b0b6; font-size: 11px; }}
-            #PlayerBar {{
-                background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
-                    stop:0 #28261c, stop:0.20 #1d1d20, stop:0.72 #19191d, stop:1 #211e14);
-                border: 1px solid #554a26;
-                border-radius: 22px;
-            }}
-            #ShuffleButton {{
-                background: transparent;
-                color: #c1bfae;
-                border: 1px solid transparent;
-                border-radius: 21px;
-                font-size: 19px;
-                font-weight: 750;
-            }}
-            #ShuffleButton:hover {{
-                background: #2c2819;
-                border-color: #514522;
-                color: {ACCENT_HOVER};
-            }}
-            #ShuffleButton:checked {{
-                background: {ACCENT};
-                color: #17150b;
-                border: 1px solid #fff078;
-            }}
-            #ShuffleButton:checked:hover {{ background: {ACCENT_HOVER}; }}
-            #TinyText {{ color: #b9b9c1; font-size: 11px; font-weight: 650; }}
-            #VolumeIcon {{ color: #d0d0d6; font-size: 21px; }}
-            /* The seek bar is painted manually by SeekSlider.paintEvent().
-               Do not style ::groove / ::sub-page / ::handle: Qt may clip their
-               rounded subcontrols to rectangular regions on some styles. */
-            #ProgressSlider {{
-                min-height: 30px;
-                padding: 0;
-                margin: 0;
-                border: none;
-                background: transparent;
-            }}
-            #VolumeSlider::groove:horizontal {{ background: #47474d; height: 7px; border-radius: 5px; }}
-            #VolumeSlider::sub-page:horizontal {{ background: {ACCENT}; height: 7px; border-radius: 5px; }}
-            #VolumeSlider::handle:horizontal {{ background: white; border: 2px solid #24211a; width: 16px; height: 16px; margin: -5px 0; border-radius: 8px; }}
-            #ScrollArea {{ border: none; background: transparent; }}
-            QScrollBar:vertical {{ background: transparent; width: 11px; margin: 4px; }}
-            QScrollBar::handle:vertical {{ background: #45454d; border-radius: 6px; min-height: 54px; }}
-            QScrollBar::handle:vertical:hover {{ background: #47474b; }}
-            QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{ height: 0; }}
-            #HistoryMetricCard {{
-                background: qlineargradient(x1:0, y1:0, x2:1, y2:1,
-                    stop:0 #302d20, stop:1 #1f1f24);
-                border: 1px solid #494126;
-                border-radius: 22px;
-            }}
-            #HistoryMetricCaption {{
-                color: #aaaaaf;
-                font-size: 11px;
-                font-weight: 750;
-                letter-spacing: 1.1px;
-            }}
-            #HistoryMetricValue {{
-                color: {ACCENT_HOVER};
-                font-size: 30px;
-                font-weight: 850;
-            }}
-            #EmptyState {{
-                color: #a0a0a7;
-                background: #161619;
-                border: 1px dashed #343439;
-                border-radius: 20px;
-                padding: 30px;
-                font-size: 14px;
-            }}
-            QTableWidget#HistoryTable {{
-                background: #19191e;
-                alternate-background-color: #202025;
-                color: #f4f4f5;
-                border: 1px solid #36363e;
-                border-radius: 18px;
-                padding: 6px;
-                font-size: 14px;
-                selection-background-color: #4a4123;
-                selection-color: #ffffff;
-                outline: 0;
-            }}
-            QTableWidget#HistoryTable::item {{
-                padding: 10px 12px;
-                border-bottom: 1px solid #2c2c32;
-            }}
-            QTableWidget#HistoryTable::item:selected {{
-                background: #40391f;
-                color: #ffffff;
-            }}
-            QHeaderView::section {{
-                background: #242429;
-                color: #c1c1c8;
-                border: none;
-                border-bottom: 1px solid #45454d;
-                padding: 13px 12px;
-                font-size: 11px;
-                font-weight: 750;
-            }}
-            #StatusBar {{ background: #111114; color: #b5b5bd; border-top: 1px solid #35353c; font-size: 12px; padding: 4px 10px; }}
-            #ScanOverlay {{ background: rgba(8, 8, 9, 230); }}
-            #ScanCard {{ background: #1d1d21; border: 1px solid #44444c; border-radius: 22px; }}
-            #ScanTitle {{ font-size: 21px; font-weight: 800; }}
-            QProgressBar {{
-                background: #29292f;
-                border: 1px solid #403e34;
-                border-radius: 7px;
-                text-align: center;
-                height: 14px;
-                color: #151515;
-                font-size: 11px;
-            }}
-            QProgressBar::chunk {{ background: {ACCENT}; border-radius: 7px; }}
-            QMenu {{
-                background: #202024;
-                color: white;
-                border: 1px solid #45454d;
-                border-radius: 15px;
-                padding: 8px;
-                font-size: 14px;
-            }}
-            QMenu::item {{ padding: 12px 26px; border-radius: 10px; }}
-            QMenu::item:selected {{ background: #2c2c2f; color: {ACCENT}; }}
-            """
-        )
+        self._finish_listening_session(completed=False)
+        self._session_writer.wait_for_idle(timeout=0.35)
+        self._session_writer.shutdown()
+        if self.player is not None:
+            self.player.stop()
+            self.player.release()
+            self.player = None
+        if self.vlc_instance is not None:
+            self.vlc_instance.release()
+            self.vlc_instance = None
+        super().closeEvent(event)
 
 
 def main() -> int:
     app = QApplication(sys.argv)
     app.setApplicationName(APP_NAME)
     app.setStyle("Fusion")
+    window = None
     try:
         window = MainWindow()
-        window.showMaximized()
+        if window.settings.get("maximized", True):
+            window.showMaximized()
+        else:
+            window.show()
         return app.exec()
     except Exception as exc:
-        QMessageBox.critical(None, "Ошибка запуска Local Music", str(exc))
+        QMessageBox.critical(None, f"Ошибка запуска {APP_NAME}", str(exc))
         return 1
+    finally:
+        if window is not None:
+            if not window._closing:
+                window.close()
+            pool = QThreadPool.globalInstance()
+            pool.clear()
+            pool.waitForDone()
+            window.deleteLater()
+            QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
 
 
 if __name__ == "__main__":
