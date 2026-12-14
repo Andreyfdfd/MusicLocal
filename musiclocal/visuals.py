@@ -216,9 +216,12 @@ class SeekSlider(QSlider):
     HANDLE_RADIUS = 9.0
     TRACK_HEIGHT = 7.0
     SIDE_PADDING = 11.0
+    keyboard_seek = pyqtSignal(int)
 
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, *, handle_radius=HANDLE_RADIUS, track_height=TRACK_HEIGHT):
         super().__init__(Qt.Orientation.Horizontal, parent)
+        self.handle_radius = handle_radius
+        self.track_height = track_height
         self.setTracking(True)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         # Prevent platform/Fusion frame and background painting. The entire
@@ -266,9 +269,9 @@ class SeekSlider(QSlider):
         left, right = self._track_bounds()
         width = max(1.0, right - left)
         center_y = self.height() / 2.0
-        track_top = center_y - self.TRACK_HEIGHT / 2.0
-        track_rect = QRectF(left, track_top, width, self.TRACK_HEIGHT)
-        track_radius = self.TRACK_HEIGHT / 2.0
+        track_top = center_y - self.track_height / 2.0
+        track_rect = QRectF(left, track_top, width, self.track_height)
+        track_radius = self.track_height / 2.0
 
         # Draw a single dark capsule as the unplayed region. No border, frame,
         # groove subcontrol or native style element is involved.
@@ -295,7 +298,7 @@ class SeekSlider(QSlider):
 
         if handle_x > left:
             fill_rect = QRectF(
-                left, track_top, max(0.1, handle_x - left), self.TRACK_HEIGHT
+                left, track_top, max(0.1, handle_x - left), self.track_height
             )
             gradient = QLinearGradient(left, center_y, right, center_y)
             gradient.setColorAt(0.0, QColor("#e4c900"))
@@ -305,7 +308,7 @@ class SeekSlider(QSlider):
 
         # Dark outer ring gives the yellow thumb clear contrast without a
         # rectangular focus frame; hover/drag simply adds a lighter inner face.
-        outer_radius = self.HANDLE_RADIUS + (1.0 if self.underMouse() else 0.0)
+        outer_radius = self.handle_radius + (1.0 if self.underMouse() else 0.0)
         painter.setBrush(QColor("#19191c"))
         painter.drawEllipse(
             QRectF(
@@ -315,7 +318,7 @@ class SeekSlider(QSlider):
                 outer_radius * 2.0,
             )
         )
-        inner_radius = self.HANDLE_RADIUS - 1.0
+        inner_radius = self.handle_radius - 1.0
         painter.setBrush(
             QColor("#ffe45c") if self.underMouse() or self.isSliderDown()
             else QColor("#ffdf00")
@@ -374,6 +377,12 @@ class SeekSlider(QSlider):
             event.accept()
             return
         super().mouseReleaseEvent(event)
+
+    def keyPressEvent(self, event) -> None:
+        before = self.value()
+        super().keyPressEvent(event)
+        if self.value() != before:
+            self.keyboard_seek.emit(self.value())
 
 
 class QueueComboBox(QComboBox):
@@ -578,8 +587,10 @@ class PlayerPlayButton(QToolButton):
         self.setToolTip("Воспроизведение / пауза")
 
     def set_playing(self, playing: bool) -> None:
-        self._playing = bool(playing)
-        self.update()
+        playing = bool(playing)
+        if self._playing != playing:
+            self._playing = playing
+            self.update()
 
     def paintEvent(self, event) -> None:
         super().paintEvent(event)

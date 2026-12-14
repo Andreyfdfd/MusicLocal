@@ -117,6 +117,16 @@ def icon(key: str, color=MUTED) -> QIcon:
         path.quadTo(19, 12, 15, 16)
         path.moveTo(18, 5)
         path.quadTo(24, 12, 18, 19)
+    elif key == "back":
+        line((15, 5.5), (8.5, 12), (15, 18.5))
+    elif key == "add":
+        line((5, 12), (19, 12))
+        line((12, 5), (12, 19))
+    elif key == "atmosphere":
+        path.moveTo(15.5, 3.8)
+        path.cubicTo(5, 2, 1, 16, 11, 20)
+        path.cubicTo(15, 21.5, 19, 19, 20.5, 15.5)
+        path.cubicTo(11.5, 19, 7, 9.5, 15.5, 3.8)
     painter.drawPath(path)
     painter.end()
     return QIcon(paint)
@@ -125,11 +135,13 @@ def icon(key: str, color=MUTED) -> QIcon:
 class LunarHero(QFrame):
     """One bounded, interactive vector canvas. Only the hero is repainted."""
 
-    def __init__(self):
+    def __init__(self, *, moon=True, ink_strength=1.0):
         super().__init__()
         self.setObjectName("LunarHero")
-        self.setFixedHeight(LAYOUT["hero_height"])
-        self._moon = QPixmap(str(MOON_PATH))
+        if moon:
+            self.setFixedHeight(LAYOUT["hero_height"])
+        self._moon = QPixmap(str(MOON_PATH)) if moon else QPixmap()
+        self._ink_strength = ink_strength
         self._pulses = deque(maxlen=MOTION["impulse_limit"])
         self._motion = "full"
         self._epoch = time.monotonic()
@@ -232,7 +244,7 @@ class LunarHero(QFrame):
             ink = QColor(WAVE["ink"])
             fade = QLinearGradient(0, 0, w, 0)
             for at, alpha in ((0, 0), (.24, 11), (.49, 37), (.74, 112), (1, 21)):
-                ink.setAlpha(round(alpha * (1 - abs(layer) * .85)))
+                ink.setAlpha(round(self._ink_strength * alpha * (1 - abs(layer) * .85)))
                 fade.setColorAt(at, ink)
             pen = QPen()
             pen.setBrush(QBrush(fade))

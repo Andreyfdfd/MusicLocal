@@ -52,7 +52,7 @@ from functools import partial
 from itertools import chain
 
 from musiclocal import database, library, listening, playback_queue, playlists, scanning, transfer
-from musiclocal import lunar_flow
+from musiclocal import listening_view, lunar_flow
 from musiclocal import settings as profile_settings
 from musiclocal.audio import VLCInitTask, VlcAudioEngine
 from musiclocal.contracts import AudioEngine, PlaybackState
@@ -1052,6 +1052,8 @@ class TrackCoverTask(QRunnable):
 
 
 class AsyncCover(QLabel):
+    artwork_ready = pyqtSignal()
+
     def __init__(self, size: int, radius: int = 14, parent=None):
         super().__init__(parent)
         self.size_px = int(size)
@@ -1087,9 +1089,11 @@ class AsyncCover(QLabel):
     def _on_ready(self, payload) -> None:
         try:
             token, image = payload
-            if token != self.token or image is None or image.isNull():
+            if token != self.token:
                 return
-            self.setPixmap(rounded_pixmap(image, self.size_px, self.radius))
+            if image is not None and not image.isNull():
+                self.setPixmap(rounded_pixmap(image, self.size_px, self.radius))
+            self.artwork_ready.emit()
         except RuntimeError:
             pass
 
@@ -1581,7 +1585,12 @@ class Sidebar(QFrame):
             self.btn_favorites,
         ):
             candidate.blockSignals(True)
+            if self._lunar:
+                # Qt's auto-exclusive button cannot clear itself when it is the only selected button.
+                candidate.setAutoExclusive(False)
             candidate.setChecked(candidate is button)
+            if self._lunar:
+                candidate.setAutoExclusive(True)
             candidate.blockSignals(False)
             if self._lunar:
                 candidate.setIcon(self._icon_for(candidate.property("iconKey"), candidate is button))
@@ -3083,13 +3092,14 @@ class PlayerBar(QFrame):
     queue_clicked = pyqtSignal(int)
     favorite_changed = pyqtSignal(bool)
 
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, *, lunar=False):
         super().__init__(parent)
-        self.setObjectName("PlayerBar")
-        self.setFixedHeight(BOTTOM_PLAYER_HEIGHT)
+        self.setObjectName("LunarPlayer" if lunar else "PlayerBar")
+        self.setFixedHeight(lunar_flow.LAYOUT["player_height"] if lunar else BOTTOM_PLAYER_HEIGHT)
         self._seeking = False
         self._queue_block = False
         self.current_track: dict = {}
+        self.current_ms = self.total_ms = 0
 
         root = QHBoxLayout(self)
         root.setContentsMargins(18, 8, 18, 8)
@@ -3124,6 +3134,8 @@ class PlayerBar(QFrame):
         left_widget.setLayout(left)
         left_widget.setMinimumWidth(270)
         left_widget.setMaximumWidth(360)
+        if lunar:
+            left_widget.setFixedWidth(lunar_flow.LAYOUT["player_wing_width"])
         left_widget.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
         left_widget.setToolTip("Открыть экран текущего трека")
         left_widget.clicked.connect(self.open_now_playing.emit)
@@ -3132,7 +3144,9 @@ class PlayerBar(QFrame):
         root.addWidget(left_widget)
 
         center = QVBoxLayout()
-        center.setSpacing(4)
+        center.setSpacing(lunar_flow.LAYOUT["player_control_gap"] if lunar else 4)
+        if lunar:
+            center.setAlignment(Qt.AlignmentFlag.AlignVCenter)
 
         controls = QHBoxLayout()
         controls.setSpacing(7)
@@ -3161,7 +3175,10 @@ class PlayerBar(QFrame):
         self.favorite_btn = PlayerFavoriteButton()
         self.favorite_btn.toggled.connect(self.favorite_changed.emit)
         self.favorite_btn.setEnabled(False)
-        controls.addWidget(self.favorite_btn)
+        if lunar:
+            left.addWidget(self.favorite_btn)
+        else:
+            controls.addWidget(self.favorite_btn)
         controls.addStretch()
         center.addLayout(controls)
 
@@ -3173,11 +3190,16 @@ class PlayerBar(QFrame):
         self.time.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         progress_row.addWidget(self.time)
 
-        self.progress = SeekSlider()
+        if lunar:
+            self.progress = SeekSlider(handle_radius=lunar_flow.LAYOUT["player_thumb_radius"],
+                                       track_height=lunar_flow.LAYOUT["player_track_height"])
+        else:
+            self.progress = SeekSlider()
         self.progress.setObjectName("ProgressSlider")
         self.progress.setRange(0, 1000)
         self.progress.sliderPressed.connect(lambda: setattr(self, "_seeking", True))
         self.progress.sliderReleased.connect(self._seek_released)
+        self.progress.keyboard_seek.connect(self.seek.emit)
         progress_row.addWidget(self.progress, 1)
 
         self.duration = QLabel("00:00")
@@ -3208,7 +3230,13 @@ class PlayerBar(QFrame):
         self.queue.setToolTip("Открыть очередь воспроизведения")
         self.queue.currentIndexChanged.connect(self._queue_changed)
         right.addWidget(self.queue)
-        root.addLayout(right)
+        if lunar:
+            right_widget = QWidget()
+            right_widget.setFixedWidth(lunar_flow.LAYOUT["player_wing_width"])
+            right_widget.setLayout(right)
+            root.addWidget(right_widget)
+        else:
+            root.addLayout(right)
 
     def _volume_changed(self, value: int) -> None:
         self.volume.emit(value)
@@ -3273,6 +3301,7 @@ class PlayerBar(QFrame):
     def set_progress(self, current_ms: int, total_ms: int) -> None:
         total_ms = max(0, int(total_ms or 0))
         current_ms = max(0, int(current_ms or 0))
+        self.current_ms, self.total_ms = current_ms, total_ms
         if not self._seeking:
             value = int(current_ms * 1000 / total_ms) if total_ms > 0 else 0
             self.progress.blockSignals(True)
@@ -3460,8 +3489,8 @@ class NowPlayingPage(QWidget):
         self._seeking = False
         self.seek.emit(self.slider.value())
 
-    def set_track(self, track: Optional[dict], position: int = 0, elapsed: str = "00:00",
-                  total: str = "00:00", playing: bool = False) -> None:
+    def set_track(self, track: Optional[dict], position: int = 0,
+                  total: int = 0, playing: bool = False) -> None:
         if not track:
             self.title.setText("Ничего не играет")
             self.artist.setText("—")
@@ -3478,10 +3507,7 @@ class NowPlayingPage(QWidget):
         cover_path = track.get("cover_path") or ""
         self.cover.load_track(str(track.get("file_path") or ""), cover_path if is_valid_cover_file(cover_path) else "")
         self.set_favorite(bool(track.get("favorite")), enabled=bool(track.get("id")))
-        self.set_playing(playing)
-        self.elapsed.setText(elapsed)
-        self.total.setText(total)
-        self.slider.setValue(max(0, min(1000, int(position))))
+        self.set_progress(position, total, playing)
 
     def set_favorite(self, value: bool, enabled: bool = True) -> None:
         self.favorite.blockSignals(True)
@@ -3622,7 +3648,7 @@ class MainWindow(QMainWindow):
         self._build_ui()
         apply_stylesheet(self)
         if self._lunar:
-            self.setStyleSheet(self.styleSheet() + lunar_flow.stylesheet())
+            self.setStyleSheet(self.styleSheet() + lunar_flow.stylesheet() + listening_view.stylesheet())
             self._set_lunar_motion(self._lunar_motion)
         self._load_saved_view_state()
         self.player_bar.volume_slider.setValue(int(self.settings.get("volume", 70)))
@@ -3642,9 +3668,9 @@ class MainWindow(QMainWindow):
         if background is None:
             return
         if getattr(self, "_lunar", False):
-            home_visible = self.stack.currentWidget() is self.overview
-            background.solid_background = home_visible
-            background.set_ambient_enabled(not home_visible and not self.isMinimized() and self._lunar_motion == "full")
+            stage_visible = self.stack.currentWidget() in (self.overview, self.now_playing_page)
+            background.solid_background = stage_visible
+            background.set_ambient_enabled(not stage_visible and not self.isMinimized() and self._lunar_motion == "full")
             background.update()
         else:
             background.set_ambient_enabled(True)
@@ -3652,6 +3678,8 @@ class MainWindow(QMainWindow):
     def _set_lunar_motion(self, mode) -> None:
         self._lunar_motion = mode if mode in ("full", "reduced", "off") else "full"
         self.overview.hero.set_motion(self._lunar_motion)
+        self.now_playing_page.set_motion(self._lunar_motion)
+        self._cover_transition.cancel()
         self.sidebar.set_motion(self._lunar_motion)
         self.stack.set_transition_duration(
             lunar_flow.MOTION["page_ms"] if self._lunar_motion == "full" else 0
@@ -3663,6 +3691,7 @@ class MainWindow(QMainWindow):
         if (event.type() == QEvent.Type.WindowStateChange and getattr(self, "_lunar", False)
                 and hasattr(self, "overview")):
             self.overview.hero.sync_timer()
+            self.now_playing_page.stage.sync_timer()
             self._update_ambient_background()
 
     def _build_ui(self) -> None:
@@ -3778,7 +3807,15 @@ class MainWindow(QMainWindow):
         self.favorites_page.track_list.album_clicked.connect(self._open_album_from_link)
         self.favorites_page.play_all.connect(self.play_favorites_all)
         self.favorites_page.shuffle_all.connect(self.shuffle_favorites)
-        self.now_playing_page = NowPlayingPage()
+        if self._lunar:
+            cover = AsyncCover(lunar_flow.LAYOUT["listening_cover_size"], lunar_flow.RADIUS["hero"])
+            self.now_playing_page = listening_view.ListeningPage(cover)
+            self.now_playing_page.playlist_requested.connect(lambda: self.add_to_playlist(self.current_track))
+            self.now_playing_page.seek_ms.connect(self._seek_position_ms)
+            self._cover_transition = listening_view.CoverTransition(central)
+            self.stack.currentChanged.connect(self._cover_transition.cancel)
+        else:
+            self.now_playing_page = NowPlayingPage()
         self.now_playing_page.back_requested.connect(self.back_from_now_playing)
         self.now_playing_page.play_pause.connect(self.toggle_play_pause)
         self.now_playing_page.previous.connect(self.play_previous)
@@ -3804,7 +3841,7 @@ class MainWindow(QMainWindow):
         self.stack.currentChanged.connect(self._update_ambient_background)
         self._update_ambient_background(self.stack.currentIndex())
 
-        self.player_bar = PlayerBar()
+        self.player_bar = PlayerBar(lunar=self._lunar)
         self.player_bar.open_now_playing.connect(self.show_now_playing)
         self.player_bar.play_pause.connect(self.toggle_play_pause)
         self.player_bar.previous.connect(self.play_previous)
@@ -3826,8 +3863,6 @@ class MainWindow(QMainWindow):
         player_bar_layout.setSpacing(0)
         player_bar_layout.addWidget(self.player_bar)
         if self._lunar:
-            self.player_bar.setObjectName("LunarPlayer")
-            self.player_bar.setFixedHeight(88)
             self.player_bar.volume_label.setPixmap(lunar_flow.icon("volume").pixmap(20, 20))
             player_bar_layout.setContentsMargins(0, 0, 0, 0)
             outer.addWidget(player_bar_container)
@@ -4560,6 +4595,8 @@ class MainWindow(QMainWindow):
         self.favorites_page.set_playing(self.current_path)
 
     def show_now_playing(self) -> None:
+        if self.stack.currentWidget() is self.now_playing_page:
+            return
         self._now_playing_return_widget = self.stack.currentWidget()
         self._now_playing_return_button = next(
             (button for button in (
@@ -4570,12 +4607,13 @@ class MainWindow(QMainWindow):
             None
         )
         self.now_playing_page.set_track(
-            self.current_track, self.player_bar.progress.value(),
-            self.player_bar.time.text(), self.player_bar.duration.text(),
+            self.current_track, self.player_bar.current_ms, self.player_bar.total_ms,
             self.player_bar.play_btn._playing
         )
         self.stack.setCurrentWidget(self.now_playing_page)
         self.sidebar.set_active(None)
+        if self._lunar and self._lunar_motion == "full" and self.current_track:
+            self._cover_transition.fly(self.player_bar.cover, self.now_playing_page.cover)
 
     def back_from_now_playing(self) -> None:
         target = getattr(self, "_now_playing_return_widget", None)
@@ -4584,6 +4622,8 @@ class MainWindow(QMainWindow):
             return
         self.stack.setCurrentWidget(target)
         self.sidebar.set_active(getattr(self, "_now_playing_return_button", None))
+        if self._lunar and self._lunar_motion == "full" and self.current_track:
+            self._cover_transition.fly(self.now_playing_page.cover, self.player_bar.cover)
 
     def play_favorites_all(self) -> None:
         self._set_queue(fetch_favorite_tracks(self.music_folder), 0, False)
@@ -4853,7 +4893,7 @@ class MainWindow(QMainWindow):
         self.player_bar.set_track(track)
         start_position_ms = self._resume_position_pending
         self.now_playing_page.set_track(
-            track, start_position_ms, format_ms(start_position_ms), format_ms(self.track_duration), True
+            track, start_position_ms, self.track_duration, True
         )
         self.favorites_page.set_playing(path)
         self.player_bar.set_playing(True)
@@ -4994,10 +5034,30 @@ class MainWindow(QMainWindow):
         self._settings_timer.start()
 
     def seek_to(self, promille: int) -> None:
+        length = self.player_bar.total_ms or self.track_duration
+        self._seek_position_ms(int(length * max(0, min(1000, promille)) / 1000))
+
+    def _seek_position_ms(self, position: int) -> None:
+        if not self.current_track:
+            return
         try:
-            length = self.player.duration_ms()
-            if length > 0:
-                self.player.seek(int(length * max(0, min(1000, promille)) / 1000))
+            active_media = self.player is not None and self._player_media_path == self.current_path
+            native_length = self.player.duration_ms() if active_media else 0
+            length = native_length if native_length > 0 else self.track_duration
+            if length <= 0:
+                return
+            position = max(0, min(length, position))
+            if active_media and native_length > 0:
+                self.player.seek(position)
+                self._resume_position_pending = 0
+            else:
+                # The restored track stays paused until the user presses Play.
+                self._resume_position_pending = position
+            self.player_bar.set_progress(position, length)
+            self.now_playing_page.set_progress(position, length, self.player_bar.play_btn._playing)
+            self.settings["last_position_ms"] = position
+            self._last_progress_saved_ms = position
+            self._settings_timer.start()
         except Exception:
             pass
 
@@ -5133,7 +5193,7 @@ class MainWindow(QMainWindow):
         self._resume_position_pending = resume_ms
         self._last_progress_saved_ms = resume_ms
         self.now_playing_page.set_track(
-            track, resume_ms, format_ms(resume_ms), format_ms(self.track_duration), False
+            track, resume_ms, self.track_duration, False
         )
         self.favorites_page.set_playing(path)
         self.player_bar.set_playing(False)
@@ -5317,6 +5377,8 @@ class MainWindow(QMainWindow):
     # ---------------------------------------------------------------- close
     def closeEvent(self, event) -> None:
         self._closing = True
+        if self._lunar:
+            self._cover_transition.cancel()
         self.content_background.set_ambient_enabled(False)
         if self._scan_task is not None:
             self._scan_task.cancel()

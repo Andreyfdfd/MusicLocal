@@ -29,7 +29,13 @@
     "spacing": { "small": 8, "medium": 16, "large": 24, "gutter": 32, "hero_inset": 40 },
     "radius": { "control": 10, "card": 16, "hero": 22 },
     "type": { "family": "Segoe UI", "display": 60, "display_compact": 46, "section": 22, "body": 14, "caption": 12 },
-    "layout": { "sidebar_width": 194, "hero_height": 286, "hero_compact_height": 230, "compact_width": 1030, "row_height": 48, "header_height": 66 },
+    "layout": {
+      "sidebar_width": 194, "hero_height": 286, "hero_compact_height": 230, "compact_width": 1030,
+      "row_height": 48, "header_height": 66, "player_height": 116, "player_control_gap": 5,
+      "player_track_height": 8, "player_thumb_radius": 7,
+      "player_wing_width": 324, "listening_cover_size": 384, "listening_cover_min": 240,
+      "lyrics_width": 360, "lyrics_width_min": 300
+    },
     "motion": { "frame_ms": 16, "control_ms": 150, "navigation_ms": 200, "page_ms": 230, "impulse_ms": 880, "impulse_limit": 3 },
     "wave": { "ink": "#ad831d", "lines": 19, "stroke": 0.85, "sample_gap": 9 }
   }
