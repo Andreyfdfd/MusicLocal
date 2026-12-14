@@ -119,6 +119,8 @@ def search_tracks(
     sort_mode: str,
     reverse: bool,
     music_folder: Path,
+    *,
+    artist: str = "",
 ) -> list[dict]:
     order_map = {
         "Название": "t.track_name COLLATE NOCASE",
@@ -148,6 +150,9 @@ def search_tracks(
             "OR CASEFOLD(t.file_path) LIKE CASEFOLD(?))"
         )
         args.extend([pattern] * 6)
+    if artist:
+        conditions.append("CASEFOLD(COALESCE(t.track_artist, a.artist)) = CASEFOLD(?)")
+        args.append(artist)
     if genre and genre != "Все жанры":
         selected_genres = (genre,) if isinstance(genre, str) else tuple(genre)
         selected_genres = tuple(value for value in selected_genres if value)
@@ -172,6 +177,19 @@ def search_tracks(
     finally:
         conn.close()
     return [_track_from_row(row) for row in rows]
+
+
+def fetch_artists(connect) -> list[tuple[str, int]]:
+    conn = connect()
+    try:
+        return conn.execute(
+            """SELECT MIN(COALESCE(t.track_artist, a.artist)), COUNT(*)
+               FROM tracks t JOIN albums a ON a.id=t.album_id
+               GROUP BY CASEFOLD(COALESCE(t.track_artist, a.artist))
+               ORDER BY CASEFOLD(MIN(COALESCE(t.track_artist, a.artist)))"""
+        ).fetchall()
+    finally:
+        conn.close()
 
 
 def fetch_genres(connect) -> list[str]:
@@ -333,14 +351,14 @@ def link_listening_history(conn) -> None:
     )
 
 
-def set_favorite(connect, track_id: int, value: bool) -> None:
+def set_favorite(connect, track_id: int, value: bool) -> set[int]:
     conn = connect()
     try:
         with conn:
             conn.execute("BEGIN IMMEDIATE")
             row = conn.execute("SELECT media_id, file_path FROM tracks WHERE id=?", (track_id,)).fetchone()
             if row is None:
-                return
+                return set()
             media_id = row[0] or legacy_media_id(row[1])
             if value:
                 conn.execute("INSERT OR IGNORE INTO media_favorites VALUES (?)", (media_id,))
@@ -348,9 +366,12 @@ def set_favorite(connect, track_id: int, value: bool) -> None:
                 conn.execute("DELETE FROM media_favorites WHERE media_id IN (?, ?)",
                              (media_id, legacy_media_id(row[1])))
             if row[0]:
-                conn.execute("UPDATE tracks SET favorite=? WHERE media_id=?", (int(value), media_id))
-            else:
-                conn.execute("UPDATE tracks SET favorite=? WHERE id=?", (int(value), track_id))
+                updated = conn.execute(
+                    "UPDATE tracks SET favorite=? WHERE media_id=? RETURNING id", (int(value), media_id)
+                )
+                return {item[0] for item in updated}
+            conn.execute("UPDATE tracks SET favorite=? WHERE id=?", (int(value), track_id))
+            return {track_id}
     finally:
         conn.close()
 

@@ -145,8 +145,7 @@ def ensure_database_schema(path: Path) -> None:
         conn.execute("CREATE INDEX IF NOT EXISTS idx_tracks_media ON tracks(media_id)")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_sessions_path ON listening_sessions(file_path)")
         conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_sessions_public ON listening_sessions(public_id)")
-        if "public_id" not in session_cols:
-            conn.execute("UPDATE listening_sessions SET public_id = lower(hex(randomblob(16)))")
+        conn.execute("UPDATE listening_sessions SET public_id = lower(hex(randomblob(16))) WHERE public_id IS NULL")
         conn.commit()
     finally:
         conn.close()
