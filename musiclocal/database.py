@@ -3,6 +3,8 @@
 import sqlite3
 from pathlib import Path
 
+from .identity import legacy_media_id
+
 
 SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS albums (
@@ -46,6 +48,25 @@ CREATE INDEX IF NOT EXISTS idx_listening_track ON listening_sessions(track_key);
 CREATE INDEX IF NOT EXISTS idx_listening_artist ON listening_sessions(artist);
 CREATE INDEX IF NOT EXISTS idx_listening_album ON listening_sessions(artist, album);
 
+CREATE TABLE IF NOT EXISTS media_favorites (
+    media_id TEXT PRIMARY KEY NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS playlists (
+    id TEXT PRIMARY KEY NOT NULL,
+    name TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS playlist_tracks (
+    playlist_id TEXT NOT NULL REFERENCES playlists(id) ON DELETE CASCADE,
+    position INTEGER NOT NULL,
+    media_id TEXT NOT NULL,
+    title TEXT NOT NULL,
+    artist TEXT NOT NULL,
+    PRIMARY KEY (playlist_id, position),
+    UNIQUE (playlist_id, media_id)
+);
+
 CREATE TABLE IF NOT EXISTS cover_lookup_cache (
     album_id INTEGER PRIMARY KEY,
     checked_at REAL NOT NULL,
@@ -64,6 +85,7 @@ def db_connect(path: Path) -> sqlite3.Connection:
     # initialization. Reissuing PRAGMA journal_mode=WAL on every read connection
     # can contend with a concurrent scanner transaction.
     conn.execute("PRAGMA synchronous = NORMAL")
+    conn.create_function("LEGACY_MEDIA_ID", 1, legacy_media_id)
     conn.create_function(
         "CASEFOLD",
         1,
@@ -93,9 +115,13 @@ def ensure_database_schema(path: Path) -> None:
             "mtime": "REAL DEFAULT 0",
             "favorite": "INTEGER DEFAULT 0",
             "track_artist": "TEXT DEFAULT NULL",
+            "media_id": "TEXT DEFAULT NULL",
         }
         additions_albums = {"cover_path": "TEXT DEFAULT NULL"}
-        additions_sessions = {"album_artist": "TEXT DEFAULT NULL"}
+        additions_sessions = {
+            "album_artist": "TEXT DEFAULT NULL",
+            "public_id": "TEXT DEFAULT NULL",
+        }
 
         for column, definition in additions_tracks.items():
             if column not in track_cols:
@@ -116,6 +142,11 @@ def ensure_database_schema(path: Path) -> None:
         conn.execute("CREATE INDEX IF NOT EXISTS idx_tracks_relative_path ON tracks(relative_path)")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_albums_artist ON albums(artist)")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_albums_name ON albums(album_name)")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_tracks_media ON tracks(media_id)")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_sessions_path ON listening_sessions(file_path)")
+        conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_sessions_public ON listening_sessions(public_id)")
+        if "public_id" not in session_cols:
+            conn.execute("UPDATE listening_sessions SET public_id = lower(hex(randomblob(16)))")
         conn.commit()
     finally:
         conn.close()

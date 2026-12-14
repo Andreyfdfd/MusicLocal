@@ -23,7 +23,8 @@ class YearlyRecapTests(unittest.TestCase):
                 genre TEXT,
                 file_path TEXT NOT NULL,
                 duration_ms INTEGER DEFAULT 0,
-                track_artist TEXT
+                track_artist TEXT,
+                media_id TEXT
             );
             CREATE TABLE listening_sessions (
                 id INTEGER PRIMARY KEY,

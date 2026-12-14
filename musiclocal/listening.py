@@ -4,6 +4,7 @@ import queue
 import sqlite3
 import threading
 import time
+from uuid import uuid4
 from typing import Optional
 
 from PyQt6.QtCore import QObject, pyqtSignal
@@ -21,16 +22,17 @@ def start_listening_session(connect, track: dict) -> Optional[int]:
     try:
         cursor = conn.execute(
             """INSERT INTO listening_sessions
-               (track_key, track_name, artist, album_artist, album, file_path, started_at, listened_ms, completed)
-               VALUES (?, ?, ?, ?, ?, ?, ?, 0, 0)""",
+               (track_key, track_name, artist, album_artist, album, file_path, started_at, listened_ms, completed, public_id)
+               VALUES (?, ?, ?, ?, ?, ?, ?, 0, 0, ?)""",
             (
-                file_path,
+                track.get("media_id") or file_path,
                 safe_text(track.get("track_name"), "Неизвестный трек"),
                 safe_text(track.get("track_artist") or track.get("artist"), "Неизвестный исполнитель"),
                 safe_text(track.get("artist"), "Неизвестный исполнитель"),
                 safe_text(track.get("album"), "Без названия"),
                 file_path,
                 started_at,
+                uuid4().hex,
             ),
         )
         conn.commit()

@@ -4,6 +4,7 @@ from pathlib import Path
 from typing import Optional
 
 from .formatting import safe_text
+from .identity import legacy_media_id, MEDIA_PREFIX
 
 
 def _track_from_row(row) -> dict:
@@ -23,6 +24,7 @@ def _track_from_row(row) -> dict:
         year,
         cover_path,
         listened_ms,
+        media_id,
     ) = row
     return {
         "id": int(tid),
@@ -40,6 +42,7 @@ def _track_from_row(row) -> dict:
         "year": year,
         "cover_path": cover_path or "",
         "listened_ms": int(listened_ms or 0),
+        "media_id": media_id or "",
     }
 
 
@@ -63,8 +66,9 @@ def _base_track_sql() -> str:
             COALESCE((
                 SELECT SUM(ls.listened_ms)
                 FROM listening_sessions ls
-                WHERE ls.track_key=t.file_path
-            ), 0) AS listened_ms
+                WHERE ls.track_key IN (t.media_id, t.file_path)
+            ), 0) AS listened_ms,
+            t.media_id
         FROM tracks t
         JOIN albums a ON a.id=t.album_id
     """
@@ -86,7 +90,7 @@ def fetch_all_tracks(
         "Длительность": "t.duration_ms, t.track_name COLLATE NOCASE",
         "Размер файла": "t.file_size, t.track_name COLLATE NOCASE",
         "Изменение файла": "t.mtime, t.track_name COLLATE NOCASE",
-        "Время прослушивания": "COALESCE((SELECT SUM(ls.listened_ms) FROM listening_sessions ls WHERE ls.track_key=t.file_path), 0), t.track_name COLLATE NOCASE",
+        "Время прослушивания": "COALESCE((SELECT SUM(ls.listened_ms) FROM listening_sessions ls WHERE ls.track_key IN (t.media_id, t.file_path)), 0), t.track_name COLLATE NOCASE",
     }
     direction = "DESC" if reverse else "ASC"
     order = order_map.get(sort_mode, order_map["Название"])
@@ -125,7 +129,7 @@ def search_tracks(
         "Длительность": "t.duration_ms, t.track_name COLLATE NOCASE",
         "Размер файла": "t.file_size, t.track_name COLLATE NOCASE",
         "Изменение файла": "t.mtime, t.track_name COLLATE NOCASE",
-        "Время прослушивания": "COALESCE((SELECT SUM(ls.listened_ms) FROM listening_sessions ls WHERE ls.track_key=t.file_path), 0), t.track_name COLLATE NOCASE",
+        "Время прослушивания": "COALESCE((SELECT SUM(ls.listened_ms) FROM listening_sessions ls WHERE ls.track_key IN (t.media_id, t.file_path)), 0), t.track_name COLLATE NOCASE",
     }
     direction = "DESC" if reverse else "ASC"
     order = order_map.get(sort_mode, order_map["Название"])
@@ -293,10 +297,85 @@ def fetch_favorite_tracks(connect, music_folder: Path) -> list[dict]:
     return [_track_from_row(row) for row in rows]
 
 
+def archive_favorites(conn) -> None:
+    conn.execute(
+        """INSERT OR IGNORE INTO media_favorites(media_id)
+           SELECT COALESCE(media_id, LEGACY_MEDIA_ID(file_path))
+           FROM tracks WHERE favorite = 1"""
+    )
+
+
+def restore_favorites(conn) -> None:
+    # Promote legacy references when their file can be identified.
+    conn.execute(
+        """INSERT OR IGNORE INTO media_favorites(media_id)
+           SELECT media_id FROM tracks WHERE media_id IS NOT NULL
+           AND LEGACY_MEDIA_ID(file_path) IN (SELECT media_id FROM media_favorites)"""
+    )
+    conn.execute(
+        """DELETE FROM media_favorites WHERE media_id IN (
+               SELECT LEGACY_MEDIA_ID(file_path) FROM tracks WHERE media_id IS NOT NULL
+           ) AND media_id LIKE 'legacy-path-v1:%'"""
+    )
+    conn.execute(
+        """UPDATE tracks SET favorite=1 WHERE favorite IS NOT 1 AND
+           COALESCE(media_id, LEGACY_MEDIA_ID(file_path)) IN (SELECT media_id FROM media_favorites)"""
+    )
+
+
+def link_listening_history(conn) -> None:
+    conn.execute(
+        """UPDATE listening_sessions AS s SET track_key = (
+               SELECT t.media_id FROM tracks t WHERE t.file_path = s.file_path
+           ) WHERE s.track_key = s.file_path AND EXISTS (
+               SELECT 1 FROM tracks t WHERE t.file_path = s.file_path AND t.media_id IS NOT NULL
+           )"""
+    )
+
+
 def set_favorite(connect, track_id: int, value: bool) -> None:
     conn = connect()
     try:
-        conn.execute("UPDATE tracks SET favorite=? WHERE id=?", (1 if value else 0, track_id))
-        conn.commit()
+        with conn:
+            conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute("SELECT media_id, file_path FROM tracks WHERE id=?", (track_id,)).fetchone()
+            if row is None:
+                return
+            media_id = row[0] or legacy_media_id(row[1])
+            if value:
+                conn.execute("INSERT OR IGNORE INTO media_favorites VALUES (?)", (media_id,))
+            else:
+                conn.execute("DELETE FROM media_favorites WHERE media_id IN (?, ?)",
+                             (media_id, legacy_media_id(row[1])))
+            if row[0]:
+                conn.execute("UPDATE tracks SET favorite=? WHERE media_id=?", (int(value), media_id))
+            else:
+                conn.execute("UPDATE tracks SET favorite=? WHERE id=?", (int(value), track_id))
+    finally:
+        conn.close()
+
+
+def tracks_by_media(conn, media_ids: list[str]) -> dict[str, dict]:
+    """Resolve references in batches. The first indexed copy is used for duplicates."""
+    tracks = {}
+    for offset in range(0, len(media_ids), 500):
+        batch = media_ids[offset:offset + 500]
+        placeholders = ",".join("?" for _ in batch)
+        rows = conn.execute(
+            _base_track_sql() + f" WHERE t.media_id IN ({placeholders}) ORDER BY t.id", batch
+        )
+        for row in rows:
+            track = _track_from_row(row)
+            tracks.setdefault(track["media_id"], track)
+    return tracks
+
+
+def find_history_track(connect, key: str) -> Optional[dict]:
+    conn = connect()
+    try:
+        if key.startswith(MEDIA_PREFIX):
+            return tracks_by_media(conn, [key]).get(key)
+        row = conn.execute(_base_track_sql() + " WHERE t.file_path = ?", (key,)).fetchone()
+        return _track_from_row(row) if row else None
     finally:
         conn.close()

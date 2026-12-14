@@ -26,11 +26,11 @@ class IncrementalScannerTests(unittest.TestCase):
         main.COVER_CACHE_DIR = self.old_cover_dir
         self.temp.cleanup()
 
-    def make_track(self, folder: Path, name: str, data: bytes = b"not a complete audio file") -> Path:
+    def make_track(self, folder: Path, name: str, data: bytes | None = None) -> Path:
         album = folder / "Test Artist" / "Test Album"
         album.mkdir(parents=True, exist_ok=True)
         track = album / name
-        track.write_bytes(data)
+        track.write_bytes(data if data is not None else f"test audio: {name}".encode())
         return track
 
     def run_scan(self, folder: Path):
@@ -53,6 +53,24 @@ class IncrementalScannerTests(unittest.TestCase):
             ).fetchall()
         finally:
             conn.close()
+
+    def test_favorite_and_history_survive_moving_the_library(self):
+        track_path = self.make_track(self.music, "moving.mp3")
+        self.run_scan(self.music)
+        track = main.fetch_all_tracks(self.music)[0]
+        main.set_favorite(track["id"], True)
+        session_id = main.start_listening_session(track)
+        main.update_listening_session(session_id, 2000, finished=True)
+
+        moved_root = self.root / "moved"
+        self.music.rename(moved_root)
+        self.run_scan(moved_root)
+
+        favorite = main.fetch_favorite_tracks(moved_root)[0]
+        self.assertEqual(favorite["media_id"], track["media_id"])
+        self.assertEqual(Path(favorite["file_path"]), moved_root / track_path.relative_to(self.music))
+        self.assertEqual(favorite["listened_ms"], 2000)
+        self.assertEqual(main.fetch_listening_summary()["tracks"], 1)
 
     def test_embedded_cover_is_saved_to_album_during_scan(self):
         track = self.make_track(self.music, "embedded.mp3")

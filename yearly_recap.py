@@ -125,7 +125,7 @@ def fetch_yearly_recap(
             yt.artist,
             yt.album_artist,
             yt.album,
-            yt.file_path,
+            COALESCE(t.file_path, yt.file_path),
             yt.listened_ms,
             yt.sessions,
             COALESCE(t.duration_ms, 0),
@@ -134,7 +134,10 @@ def fetch_yearly_recap(
             COALESCE(a.cover_path, '')
         FROM yearly_tracks AS yt
         LEFT JOIN tracks AS t
-            ON lower(t.file_path) = lower(yt.file_path)
+            ON t.id = COALESCE(
+                (SELECT MIN(local.id) FROM tracks local WHERE local.media_id = yt.track_group),
+                (SELECT MIN(local.id) FROM tracks local WHERE local.file_path = yt.file_path)
+            )
         LEFT JOIN albums AS a
             ON a.id = t.album_id
         ORDER BY yt.listened_ms DESC, yt.sessions DESC,
@@ -238,7 +241,10 @@ def fetch_yearly_recap(
             COUNT(DISTINCT lower(trim(s.track_key))) AS tracks
         FROM listening_sessions AS s
         LEFT JOIN tracks AS t
-            ON lower(t.file_path) = lower(s.file_path)
+            ON t.id = COALESCE(
+                (SELECT MIN(local.id) FROM tracks local WHERE local.media_id = s.track_key),
+                (SELECT MIN(local.id) FROM tracks local WHERE local.file_path = s.file_path)
+            )
         WHERE s.started_at >= ? AND s.started_at < ?
         GROUP BY lower(COALESCE(NULLIF(trim(t.genre), ''), 'Разное'))
         ORDER BY listened_ms DESC, tracks DESC, genre COLLATE NOCASE

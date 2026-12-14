@@ -57,6 +57,7 @@ from musiclocal.design import (
     DANGER, DIM, MUTED, SIDEBAR_WIDTH, SUCCESS, SURFACE, SURFACE_ACTIVE,
     SURFACE_HOVER, SURFACE_SOFT, TEXT, TRACK_BATCH, TRACK_ROW_HEIGHT,
 )
+from musiclocal.identity import MEDIA_PREFIX, file_media_id
 from musiclocal.formatting import format_bytes, format_listening_ms, format_ms, safe_text
 from musiclocal.settings import configured_music_folder
 from musiclocal.stylesheet import apply_stylesheet
@@ -1285,7 +1286,7 @@ class ScanTask(QRunnable):
 
             conn = db_connect()
             existing_rows = conn.execute(
-                "SELECT file_path, file_size, mtime, track_artist FROM tracks"
+                "SELECT file_path, file_size, mtime, track_artist, media_id FROM tracks"
             ).fetchall()
 
             # Если в БД уже есть треки из другой папки, это смена библиотеки:
@@ -1300,7 +1301,7 @@ class ScanTask(QRunnable):
 
             existing_by_path = {}
             if same_library:
-                for file_path, file_size, mtime, track_artist in existing_rows:
+                for file_path, file_size, mtime, track_artist, media_id in existing_rows:
                     if not file_path:
                         continue
                     existing_by_path[self._path_key(file_path)] = {
@@ -1308,9 +1309,12 @@ class ScanTask(QRunnable):
                         "file_size": int(file_size or 0),
                         "mtime": float(mtime or 0),
                         "track_artist": track_artist,
+                        "media_id": media_id,
                     }
 
             conn.execute("BEGIN")
+            # Archive favorites before the scanner removes or reassigns index rows.
+            library.archive_favorites(conn)
             if not same_library:
                 conn.execute("DELETE FROM tracks")
                 conn.execute("DELETE FROM albums")
@@ -1350,7 +1354,20 @@ class ScanTask(QRunnable):
                     and previous.get("track_artist") is not None
                 )
 
+                media_id = previous["media_id"] if unchanged else None
+                if not media_id:
+                    try:
+                        media_id = file_media_id(path, stat.st_size)
+                    except OSError:
+                        failed += 1
+                        continue
+
                 if unchanged:
+                    if not previous["media_id"]:
+                        conn.execute(
+                            "UPDATE tracks SET media_id=? WHERE file_path=?",
+                            (media_id, previous["file_path"]),
+                        )
                     successes += 1
                     if index == 1 or index % 40 == 0 or index == total:
                         self.signals.progress.emit(index, total, path.stem)
@@ -1439,8 +1456,8 @@ class ScanTask(QRunnable):
                     """
                     INSERT INTO tracks
                     (album_id, track_name, genre, file_path, relative_path,
-                     duration_ms, file_size, mtime, favorite, track_artist)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
+                     duration_ms, file_size, mtime, favorite, track_artist, media_id)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
                     ON CONFLICT(file_path) DO UPDATE SET
                         album_id=excluded.album_id,
                         track_name=excluded.track_name,
@@ -1449,7 +1466,8 @@ class ScanTask(QRunnable):
                         duration_ms=excluded.duration_ms,
                         file_size=excluded.file_size,
                         mtime=excluded.mtime,
-                        track_artist=excluded.track_artist
+                        track_artist=excluded.track_artist,
+                        media_id=excluded.media_id
                     """,
                     (
                         album_id,
@@ -1461,6 +1479,7 @@ class ScanTask(QRunnable):
                         int(stat.st_size),
                         float(stat.st_mtime),
                         meta.get("track_artist") or meta.get("artist") or "Неизвестный исполнитель",
+                        media_id,
                     ),
                 )
 
@@ -1482,6 +1501,8 @@ class ScanTask(QRunnable):
                 "DELETE FROM albums WHERE NOT EXISTS "
                 "(SELECT 1 FROM tracks WHERE tracks.album_id=albums.id)"
             )
+            library.restore_favorites(conn)
+            library.link_listening_history(conn)
             conn.commit()
             self.signals.finished.emit(successes, failed)
 
@@ -4455,6 +4476,8 @@ class MainWindow(QMainWindow):
                 continue
             track["file_path"] = str(path)
             track["relative_path"] = relative.as_posix()
+            if str(track.get("track_key", "")).startswith(MEDIA_PREFIX):
+                track["media_id"] = track["track_key"]
             track["track_name"] = track.get("track_name") or "Неизвестный трек"
             track["track_artist"] = track.get("track_artist") or track.get("artist") or "Неизвестный исполнитель"
             track["artist"] = track.get("artist") or track["track_artist"]
@@ -4525,15 +4548,16 @@ class MainWindow(QMainWindow):
             self._set_queue(self.favorites_page.results, index, False)
 
     def play_history_path(self, path: str) -> None:
-        if not path or not Path(path).is_file():
-            self.statusBar().showMessage("Файл из истории больше не найден на диске", 5000)
-            return
-        tracks = fetch_all_tracks(self.music_folder, "Название", False)
-        key = os.path.normcase(os.path.abspath(path))
-        for index, track in enumerate(tracks):
-            if os.path.normcase(os.path.abspath(track.get("file_path", ""))) == key:
-                self._set_queue(tracks, index, False)
-                return
+        try:
+            track = library.find_history_track(db_connect, path)
+        except sqlite3.Error:
+            track = None
+        if track and Path(resolve_track_path(track, self.music_folder)).is_file():
+            tracks = fetch_all_tracks(self.music_folder, "Название", False)
+            for index, candidate in enumerate(tracks):
+                if candidate["id"] == track["id"]:
+                    self._set_queue(tracks, index, False)
+                    return
         self.statusBar().showMessage(
             "Этот трек не входит в текущую библиотеку. Обнови папку музыки или выполни сканирование.",
             7000,
