@@ -35,6 +35,7 @@ internal enum class LibraryStatus { Loading, PermissionRequired, Error, Ready }
 
 internal data class LibraryResult(val request: LibraryRequest, val content: LibraryContent?, val failed: Boolean = false)
 internal data class TrackSelection(val uri: String?, val mediaId: String?, val canSelect: Boolean)
+internal data class MixPlaybackState(val category: String? = null, val playing: Boolean = false, val ready: Boolean = false)
 
 internal sealed interface PlaylistDialog {
     data class Pick(val track: LibraryTrack) : PlaylistDialog
@@ -59,6 +60,10 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
     val messages = mutableMessages.asSharedFlow()
     val playlists = library.playlists.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
     val playback = PlaybackConnection(application, viewModelScope)
+    val mixes = (application as MusicLocalApp).mixes
+    val mixPlayback = playback.state.map {
+        MixPlaybackState(it.mixCategory, it.mixCategory != null && it.wantsPlay, it.canSelectTrack)
+    }.distinctUntilChanged().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), MixPlaybackState())
     val selection = playback.state.map {
         TrackSelection(it.currentUri, it.portableMediaId, it.canSelectTrack)
     }.distinctUntilChanged().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), TrackSelection(null, null, false))
@@ -145,6 +150,12 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
                 playback.play(items, index)
             }
         }
+    }
+
+    fun playMix(category: String) {
+        if (!getApplication<Application>().canReadAudio()) return
+        startPlayback?.cancel()
+        playback.playMix(category)
     }
 
     fun toggleFavorite(track: LibraryTrack) = updateLibrary { library.toggleFavorite(track) }

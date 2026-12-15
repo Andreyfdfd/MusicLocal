@@ -28,11 +28,18 @@ android {
     }
 
     sourceSets.getByName("androidTest").assets.directories.add("src/test/resources")
+    sourceSets.getByName("main").assets.directories.add("../../shared/lunar_mix")
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
+}
+
+tasks.withType<Test>().configureEach {
+    val shared = rootProject.file("../shared")
+    inputs.files(shared.resolve("lunar_mix/genre_mapping.json"), shared.resolve("test-fixtures/lunar_mix_genres.json"))
+    systemProperty("lunar.shared", shared.absolutePath)
 }
 
 kotlin {

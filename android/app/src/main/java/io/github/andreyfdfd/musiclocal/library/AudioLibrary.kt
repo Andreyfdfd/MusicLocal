@@ -12,6 +12,8 @@ import android.provider.MediaStore
 import android.provider.MediaStore.Audio.Media
 import android.util.Log
 import androidx.core.net.toUri
+import io.github.andreyfdfd.musiclocal.mix.GenreRules
+import io.github.andreyfdfd.musiclocal.mix.MixCatalog
 import io.github.andreyfdfd.musiclocal.storage.BrowseDao
 import io.github.andreyfdfd.musiclocal.storage.Favorite
 import io.github.andreyfdfd.musiclocal.storage.LocalTrack
@@ -22,6 +24,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -58,6 +61,13 @@ internal class AudioLibrary(
     private val userLibrary: UserLibraryDao,
 ) {
     val playlists = userLibrary.playlists()
+    private val genreRules by lazy {
+        context.assets.open("genre_mapping.json").bufferedReader().use { GenreRules.parse(it.readText()) }
+    }
+    val mixes = dao.mixTracks()
+        .map { MixCatalog(genreRules, it) }
+        .flowOn(Dispatchers.IO)
+
     private val scanLock = Mutex()
     private val resolver = context.contentResolver
 

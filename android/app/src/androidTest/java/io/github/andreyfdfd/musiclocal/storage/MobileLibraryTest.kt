@@ -8,8 +8,14 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import io.github.andreyfdfd.musiclocal.library.searchPattern
 import io.github.andreyfdfd.musiclocal.library.withLibraryKeys
+import io.github.andreyfdfd.musiclocal.mix.ALL_MUSIC
+import io.github.andreyfdfd.musiclocal.mix.GenreRules
+import io.github.andreyfdfd.musiclocal.mix.MixCatalog
+import io.github.andreyfdfd.musiclocal.playback.mediaItem
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -121,10 +127,12 @@ class MobileLibraryTest {
 
     @Test
     fun probesQueriesAndAnUnchangedRefreshWith7608SyntheticTracks() = withDatabase { db ->
+        val genres = listOf("Power Metal", "Folk Metal", "Jazz", "Punk Rock", "Classical", "OST",
+            "Hip-Hop", "Indie Rock", "Pop", "Synthpop", "Фолк", "Транс", "Ambient", "Рок", "House", "Unknown")
         val songs = List(7_608) { index ->
             song(
                 index, "Трек ${index.toString().padStart(4, '0')}", artist = "Исполнитель ${index % 127}",
-                album = "Альбом ${index % 507}", genre = "Жанр ${index % 16}", number = index % 20 + 1,
+                album = "Альбом ${index % 507}", genre = genres[index % genres.size], number = index % 20 + 1,
             )
         }
         val index = db.tracks()
@@ -140,6 +148,20 @@ class MobileLibraryTest {
         }
         Log.i("MusicLocalBench", "7608 tracks, 507 albums, 127 artists, 16 genres: insert=$initial ms, " +
             "unchanged reconcile=$repeat ms, list=$listing ms, albums=$grouped ms, search=$search ms")
+        val rules = context.assets.open("genre_mapping.json").bufferedReader().use { GenreRules.parse(it.readText()) }
+        val sources = index.mixTracks().first()
+        withContext(Dispatchers.Default) {
+            val groupingStart = SystemClock.elapsedRealtimeNanos()
+            val catalog = MixCatalog(rules, sources)
+            val groupingMs = (SystemClock.elapsedRealtimeNanos() - groupingStart) / 1_000_000.0
+            val cycleStart = SystemClock.elapsedRealtimeNanos()
+            val items = catalog.cycle(ALL_MUSIC).map { it.mediaItem(ALL_MUSIC) }
+            val cycleMs = (SystemClock.elapsedRealtimeNanos() - cycleStart) / 1_000_000.0
+            assertEquals(7_608, items.size)
+            assertEquals(7_608, catalog.options.first().count)
+            assertTrue(catalog.options.first { it.id == "metal" }.count > 0)
+            Log.i("MusicLocalBench", "Lunar Mix 7608 tracks: grouping=$groupingMs ms, cycle and items=$cycleMs ms")
+        }
     }
 
     private fun song(

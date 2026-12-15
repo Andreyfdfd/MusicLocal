@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Music Local</string>
-    <string name="library">Медиатека</string>
     <string name="refresh">Обновить</string>
     <string name="permission_title">Доступ к музыке</string>
     <string name="permission_body">Разрешите чтение аудио, чтобы открыть музыку на устройстве.</string>
@@ -83,4 +82,10 @@
         <item quantity="many">%d треков</item>
         <item quantity="other">%d трека</item>
     </plurals>
+    <string name="lunar_mix">Lunar Mix</string>
+    <string name="mix_all">Всё</string>
+    <string name="mix_play">Запустить</string>
+    <string name="mix_pause">Пауза</string>
+    <string name="mix_resume">Продолжить</string>
+    <string name="mix_tracks">Композиции · %d</string>
 </resources>

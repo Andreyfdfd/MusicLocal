@@ -9,6 +9,7 @@ import androidx.annotation.OptIn
 import androidx.core.net.toUri
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.Timeline
 import androidx.media3.common.util.UnstableApi
@@ -26,6 +27,8 @@ import io.github.andreyfdfd.musiclocal.library.AudioIdentity
 import io.github.andreyfdfd.musiclocal.library.canOpenAudio
 import io.github.andreyfdfd.musiclocal.library.canReadAudio
 import io.github.andreyfdfd.musiclocal.library.identifyAudio
+import io.github.andreyfdfd.musiclocal.mix.mixKey
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -33,17 +36,22 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.yield
 
 internal val restoreQueueCommand = SessionCommand("io.github.andreyfdfd.musiclocal.RESTORE_QUEUE", Bundle.EMPTY)
+internal val playMixCommand = SessionCommand("io.github.andreyfdfd.musiclocal.PLAY_MIX", Bundle.EMPTY)
+internal const val MIX_CATEGORY_ARG = "category"
 
 @OptIn(UnstableApi::class)
 class PlaybackService : MediaSessionService() {
     private lateinit var session: MediaSession
     private lateinit var player: ExoPlayer
-    private val store by lazy { (application as MusicLocalApp).playbackStore }
+    private val app get() = application as MusicLocalApp
+    private val store by lazy { app.playbackStore }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var restoreJob: Job? = null
     private var positionJob: Job? = null
@@ -51,13 +59,29 @@ class PlaybackService : MediaSessionService() {
     private var shuffleOrder = emptyList<Int>()
     private var lastSnapshot: SavedQueue? = null
     private var hasHadQueue = false
+    private var changingQueue = false
+    private var mix: SavedMix? = null
+    private var mixStartJob: Job? = null
+    private var cycleJob: Job? = null
+    private val failedUris = mutableSetOf<String>()
 
     private val listener = object : Player.Listener {
         override fun onTimelineChanged(timeline: Timeline, reason: Int) {
-            if (reason == Player.TIMELINE_CHANGE_REASON_PLAYLIST_CHANGED) readPlaylist()
+            if (reason != Player.TIMELINE_CHANGE_REASON_PLAYLIST_CHANGED) return
+            readPlaylist()
+            if (!changingQueue && player.currentMediaItem?.mixCategory == null) leaveMix()
         }
 
         override fun onEvents(player: Player, events: Player.Events) {
+            if (changingQueue) return
+            if (events.contains(Player.EVENT_IS_PLAYING_CHANGED)) updatePositionCheckpoint()
+            val active = mix
+            val boundary = active?.nextCycleStart
+            if (active != null && boundary != null && player.currentMediaItemIndex >= boundary) {
+                mix = active.copy(nextCycleStart = null)
+                this@PlaybackService.player.removeMediaItems(0, boundary)
+                return
+            }
             if (events.containsAny(
                     Player.EVENT_TIMELINE_CHANGED,
                     Player.EVENT_MEDIA_ITEM_TRANSITION,
@@ -70,7 +94,31 @@ class PlaybackService : MediaSessionService() {
             ) {
                 checkpoint()
             }
-            if (events.contains(Player.EVENT_IS_PLAYING_CHANGED)) updatePositionCheckpoint()
+            if (events.containsAny(
+                    Player.EVENT_MEDIA_ITEM_TRANSITION,
+                    Player.EVENT_PLAY_WHEN_READY_CHANGED,
+                    Player.EVENT_PLAYBACK_STATE_CHANGED,
+                    Player.EVENT_TIMELINE_CHANGED,
+                )
+            ) {
+                extendMix()
+            }
+        }
+
+        override fun onPlayerError(error: PlaybackException) {
+            val failed = player.currentMediaItem ?: return
+            if (mix == null) return
+            failedUris += failed.mediaId
+            scope.launch {
+                yield()
+                if (player.currentMediaItem != failed || player.playerError != error) return@launch
+                if (player.hasNextMediaItem()) {
+                    player.seekToNextMediaItem()
+                    player.prepare()
+                } else {
+                    extendMix()
+                }
+            }
         }
     }
 
@@ -117,30 +165,124 @@ class PlaybackService : MediaSessionService() {
         restoreJob = scope.launch {
             val saved = store.load() ?: return@launch
             val started = SystemClock.elapsedRealtime()
-            val readable = withContext(Dispatchers.IO) {
+            val restored = withContext(Dispatchers.IO) {
+                val checkedUris = mutableMapOf<QueueTrack, Boolean>()
                 saved.withReadableTracks { track ->
                     ensureActive()
-                    val uri = track.contentUri.toUri()
-                    val portableId = track.portableMediaId
-                    if (portableId == null) contentResolver.canOpenAudio(uri)
-                    else contentResolver.identifyAudio(uri) == AudioIdentity.Identified(portableId)
+                    checkedUris.getOrPut(track) {
+                        val uri = track.contentUri.toUri()
+                        val portableId = track.portableMediaId
+                        if (portableId == null) contentResolver.canOpenAudio(uri)
+                        else contentResolver.identifyAudio(uri) == AudioIdentity.Identified(portableId)
+                    }
+                }?.let { readable ->
+                    readable to readable.tracks.map { it.mediaItem(readable.mix?.category) }
                 }
             } ?: return@launch
+            val (readable, items) = restored
             val index = readable.currentIndex ?: return@launch
             if (hasHadQueue || player.mediaItemCount != 0 || !canReadAudio()) return@launch
 
-            player.playWhenReady = false
-            player.setMediaItems(readable.tracks.map(QueueTrack::mediaItem), index, readable.positionMs)
-            player.setShuffleOrder(
-                ShuffleOrder.DefaultShuffleOrder(readable.shuffleOrder.toIntArray(), System.nanoTime())
-            )
-            player.shuffleModeEnabled = readable.shuffleEnabled
-            player.repeatMode = readable.repeatMode.asPlayerMode()
-            readPlaylist()
-            // Merely opening the app with a disk detached must not replace the saved queue.
-            lastSnapshot = snapshot()
-            player.prepare()
+            changingQueue = true
+            try {
+                mix = readable.mix
+                player.playWhenReady = false
+                player.setMediaItems(items, index, readable.positionMs)
+                player.setShuffleOrder(
+                    ShuffleOrder.DefaultShuffleOrder(readable.shuffleOrder.toIntArray(), System.nanoTime())
+                )
+                player.shuffleModeEnabled = readable.shuffleEnabled
+                player.repeatMode = readable.repeatMode.asPlayerMode()
+                readPlaylist()
+                // Merely opening the app with a disk detached must not replace the saved queue.
+                lastSnapshot = snapshot()
+                player.prepare()
+            } finally {
+                changingQueue = false
+            }
             Log.i("MusicLocal", "Restored ${readable.tracks.size} tracks paused in ${SystemClock.elapsedRealtime() - started} ms")
+        }
+    }
+
+    private fun startMix(category: String) {
+        mixStartJob?.cancel()
+        mixStartJob = scope.launch {
+            val items = buildCycle(category)
+            if (items.isEmpty() || !canReadAudio()) return@launch
+            restoreJob?.cancel()
+            cycleJob?.cancel()
+            failedUris.clear()
+            val previous = mix
+            changingQueue = true
+            try {
+                mix = SavedMix(
+                    category,
+                    previous?.regularShuffle ?: player.shuffleModeEnabled,
+                    previous?.regularRepeat ?: player.repeatMode.asRepeatMode(),
+                )
+                player.shuffleModeEnabled = false
+                player.repeatMode = Player.REPEAT_MODE_OFF
+                player.setMediaItems(items, 0, 0)
+                player.prepare()
+                player.play()
+            } finally {
+                changingQueue = false
+            }
+            checkpoint()
+            updatePositionCheckpoint()
+            extendMix()
+        }
+    }
+
+    private fun leaveMix() {
+        mixStartJob?.cancel()
+        cycleJob?.cancel()
+        failedUris.clear()
+        val previous = mix ?: return
+        mix = null
+        player.shuffleModeEnabled = previous.regularShuffle
+        player.repeatMode = previous.regularRepeat.asPlayerMode()
+    }
+
+    private suspend fun buildCycle(
+        category: String,
+        previous: String? = null,
+        unavailable: Set<String> = emptySet(),
+    ) = try {
+        withContext(Dispatchers.Default) {
+            val catalog = app.mixes.value ?: app.library.mixes.first()
+            catalog.cycle(category, previous, unavailable).map { it.mediaItem(category) }
+        }
+    } catch (error: CancellationException) {
+        throw error
+    } catch (error: RuntimeException) {
+        Log.w("MusicLocal", "Could not build Lunar Mix cycle", error)
+        emptyList()
+    }
+
+    private fun extendMix() {
+        val active = mix ?: return
+        val index = player.currentMediaItemIndex
+        if (!player.playWhenReady || active.nextCycleStart != null || cycleJob?.isActive == true ||
+            index != tracks.lastIndex || index < 0 || !canReadAudio()
+        ) return
+        val previous = tracks[index].mixKey
+        cycleJob = scope.launch {
+            val items = buildCycle(active.category, previous, failedUris.toSet())
+            if (mix !== active || !canReadAudio()) return@launch
+            cycleJob = null
+            if (items.isEmpty()) {
+                if (player.playerError != null) player.pause()
+                return@launch
+            }
+            val start = player.mediaItemCount
+            val needsAdvance = player.playbackState == Player.STATE_ENDED || player.playerError != null
+            mix = active.copy(nextCycleStart = start)
+            player.addMediaItems(items)
+            if (needsAdvance) {
+                player.seekToDefaultPosition(start)
+                player.prepare()
+            }
         }
     }
 
@@ -164,6 +306,7 @@ class PlaybackService : MediaSessionService() {
         shuffleEnabled = player.shuffleModeEnabled,
         shuffleOrder = shuffleOrder,
         repeatMode = player.repeatMode.asRepeatMode(),
+        mix = mix,
     )
 
     private fun checkpoint() {
@@ -196,12 +339,25 @@ class PlaybackService : MediaSessionService() {
             if (controller.packageName != packageName) return super.onConnectAsync(session, controller)
             val commands = MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS.buildUpon()
                 .add(restoreQueueCommand)
+                .add(playMixCommand)
                 .build()
             return Futures.immediateFuture(
                 MediaSession.ConnectionResult.AcceptedResultBuilder(session, controller)
                     .setAvailableSessionCommands(commands)
                     .build()
             )
+        }
+
+        @Deprecated("MediaSession command interception")
+        override fun onPlayerCommandRequest(
+            session: MediaSession,
+            controller: MediaSession.ControllerInfo,
+            playerCommand: Int,
+        ): Int {
+            if (mix != null && (playerCommand == Player.COMMAND_SET_REPEAT_MODE ||
+                    playerCommand == Player.COMMAND_SET_SHUFFLE_MODE)
+            ) return SessionResult.RESULT_ERROR_NOT_SUPPORTED
+            return SessionResult.RESULT_SUCCESS
         }
 
         override fun onCustomCommand(
@@ -213,6 +369,13 @@ class PlaybackService : MediaSessionService() {
             if (controller.packageName == packageName && customCommand == restoreQueueCommand) {
                 restoreIfEmpty()
                 return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+            }
+            if (controller.packageName == packageName && customCommand == playMixCommand && canReadAudio()) {
+                val category = args.getString(MIX_CATEGORY_ARG)
+                if (!category.isNullOrBlank()) {
+                    startMix(category)
+                    return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+                }
             }
             return super.onCustomCommand(session, controller, customCommand, args)
         }

@@ -1,15 +1,6 @@
 package io.github.andreyfdfd.musiclocal.ui
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
-import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -23,7 +14,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
@@ -56,13 +46,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.BlendMode
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -102,14 +88,13 @@ internal fun MusicHome(model: LibraryViewModel, onPermission: () -> Unit, onSett
     ) { insets ->
         BoxWithConstraints(Modifier.fillMaxSize().padding(insets).consumeWindowInsets(insets)) {
             val wide = maxWidth >= 700.dp && maxHeight >= 490.dp
-            val short = maxHeight < 430.dp
             Row(Modifier.fillMaxSize()) {
                 if (wide) {
                     SectionRail(request.section, model::select)
                 }
                 Column(Modifier.weight(1f).fillMaxHeight()) {
                     LibraryHeader(
-                        request, content, status, wide, short, model, Modifier.fillMaxWidth()
+                        request, content, status, wide, model, Modifier.fillMaxWidth()
                     )
                     val personal = !request.searching && request.page.keepsUserDataVisible()
                     val denied = status == LibraryStatus.PermissionRequired
@@ -120,6 +105,11 @@ internal fun MusicHome(model: LibraryViewModel, onPermission: () -> Unit, onSett
                             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp),
                             verticalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
+                            if (request.page == LibraryPage.Section(LibrarySection.Tracks) && !request.searching) {
+                                item(key = "lunar-mix", contentType = "hero") {
+                                    LunarMixCard(model, enabled = !denied)
+                                }
+                            }
                             if (denied) item(key = "permission", contentType = "message") {
                                 LibraryMessage(R.string.permission_title, R.string.permission_body) {
                                     FlowRow(horizontalArrangement = Arrangement.spacedBy(LunarFlow.small)) {
@@ -161,18 +151,11 @@ private fun LibraryHeader(
     content: LibraryContent?,
     status: LibraryStatus,
     wide: Boolean,
-    short: Boolean,
     model: LibraryViewModel,
     modifier: Modifier,
 ) {
     val page = request.page
-    val showHero = !short && page == LibraryPage.Section(LibrarySection.Tracks) && !request.searching
     Column(modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp)) {
-        AnimatedVisibility(
-            visible = showHero,
-            enter = expandVertically(tween(160)) + fadeIn(tween(140)),
-            exit = shrinkVertically(tween(140)) + fadeOut(tween(100)),
-        ) { LunarHero() }
         Row(
             Modifier.fillMaxWidth().heightIn(min = 48.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -180,26 +163,22 @@ private fun LibraryHeader(
             if (page !is LibraryPage.Section) {
                 GlyphButton(Glyph.Back, stringResource(R.string.back), model::back)
             }
-            if (!showHero) {
-                val title = when (page) {
-                    is LibraryPage.Section -> stringResource(if (request.searching) R.string.search else sectionLabel(page.section))
-                    is LibraryPage.Group -> page.group.title
-                    is LibraryPage.Playlist -> content?.playlist?.name ?: stringResource(R.string.playlists)
-                }
-                Text(
-                    title,
-                    modifier = Modifier.weight(1f).semantics { heading() },
-                    style = MaterialTheme.typography.titleLarge,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            } else {
-                Text(
-                    stringResource(R.string.all_tracks),
-                    modifier = Modifier.weight(1f).semantics { heading() },
-                    style = MaterialTheme.typography.titleLarge,
-                )
+            val title = when (page) {
+                is LibraryPage.Section -> stringResource(when {
+                    request.searching -> R.string.search
+                    page.section == LibrarySection.Tracks -> R.string.all_tracks
+                    else -> sectionLabel(page.section)
+                })
+                is LibraryPage.Group -> page.group.title
+                is LibraryPage.Playlist -> content?.playlist?.name ?: stringResource(R.string.playlists)
             }
+            Text(
+                title,
+                modifier = Modifier.weight(1f).semantics { heading() },
+                style = MaterialTheme.typography.titleLarge,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
             when (page) {
                 is LibraryPage.Playlist -> content?.playlist?.let { PlaylistMenu(it, model) }
                 is LibraryPage.Section -> if (page.section == LibrarySection.Playlists && !request.searching) {
@@ -272,30 +251,6 @@ private fun SectionRail(selected: LibrarySection, onSelect: (LibrarySection) -> 
                 onClick = { focus.clearFocus(); onSelect(section) },
                 icon = { LunarGlyph(sectionGlyph(section), if (section == selected) LunarFlow.accent else LunarFlow.muted) },
                 label = { Text(stringResource(sectionLabel(section))) },
-            )
-        }
-    }
-}
-
-@Composable
-private fun LunarHero() {
-    val shape = RoundedCornerShape(LunarFlow.heroRadius)
-    BoxWithConstraints(
-        Modifier.fillMaxWidth().heightIn(min = 132.dp).clip(shape).background(LunarFlow.deepBackground)
-            .border(1.dp, LunarFlow.border, shape),
-        contentAlignment = Alignment.CenterStart,
-    ) {
-        Image(
-            painterResource(R.drawable.local_music_moon), null,
-            Modifier.align(Alignment.CenterEnd).padding(end = 4.dp).size(minOf(maxWidth * 0.43f, 154.dp))
-                .graphicsLayer { blendMode = BlendMode.Screen },
-        )
-        Column(Modifier.fillMaxWidth(0.67f).padding(LunarFlow.medium)) {
-            Text(stringResource(R.string.app_name), style = MaterialTheme.typography.labelLarge, color = LunarFlow.accent)
-            Text(
-                stringResource(R.string.library),
-                style = MaterialTheme.typography.headlineLarge,
-                modifier = Modifier.semantics { heading() },
             )
         }
     }

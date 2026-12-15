@@ -6,21 +6,28 @@ import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
 
 private const val PORTABLE_MEDIA_ID = "portableMediaId"
+private const val MIX_CATEGORY = "mixCategory"
 
-internal fun QueueTrack.mediaItem(): MediaItem = MediaItem.Builder()
+internal fun QueueTrack.mediaItem(mixCategory: String? = null): MediaItem = MediaItem.Builder()
     .setMediaId(contentUri)
     .setUri(contentUri)
     .setMediaMetadata(
         MediaMetadata.Builder()
             .setTitle(title)
             .setArtist(artist)
-            .setExtras(Bundle().apply { putString(PORTABLE_MEDIA_ID, portableMediaId) })
+            .setExtras(Bundle().apply {
+                putString(PORTABLE_MEDIA_ID, portableMediaId)
+                putString(MIX_CATEGORY, mixCategory)
+            })
             .build()
     )
     .build()
 
 internal val MediaItem.portableMediaId: String?
     get() = mediaMetadata.extras?.getString(PORTABLE_MEDIA_ID)
+
+internal val MediaItem.mixCategory: String?
+    get() = mediaMetadata.extras?.getString(MIX_CATEGORY)
 
 internal fun MediaItem.queueTrack(): QueueTrack = QueueTrack(
     contentUri = mediaId,

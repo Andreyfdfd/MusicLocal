@@ -44,6 +44,7 @@ data class PlaybackState(
     val canRepeat: Boolean = false,
     val hasPrevious: Boolean = false,
     val hasNext: Boolean = false,
+    val mixCategory: String? = null,
 )
 
 internal class PlaybackConnection(private val context: Context, private val scope: CoroutineScope) {
@@ -99,6 +100,15 @@ internal class PlaybackConnection(private val context: Context, private val scop
         player.setMediaItems(queue, index, 0)
         player.prepare()
         player.play()
+    }
+
+    fun playMix(category: String) {
+        val player = controller ?: return
+        if (player.currentMediaItem?.mixCategory == category) {
+            toggle()
+        } else if (player.isSessionCommandAvailable(playMixCommand)) {
+            player.sendCustomCommand(playMixCommand, Bundle().apply { putString(MIX_CATEGORY_ARG, category) })
+        }
     }
 
     fun toggle() {
@@ -169,6 +179,7 @@ internal class PlaybackConnection(private val context: Context, private val scop
     private fun publish(player: Player) {
         val item = player.currentMediaItem
         val hasItem = item != null
+        val mixCategory = item?.mixCategory
         mutableState.value = PlaybackState(
             currentUri = item?.mediaId,
             portableMediaId = item?.portableMediaId,
@@ -195,11 +206,12 @@ internal class PlaybackConnection(private val context: Context, private val scop
             canToggle = hasItem && player.isCommandAvailable(Player.COMMAND_PLAY_PAUSE),
             canSeek = hasItem && player.isCurrentMediaItemSeekable &&
                 player.isCommandAvailable(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM),
-            canShuffle = hasItem && player.isCommandAvailable(Player.COMMAND_SET_SHUFFLE_MODE),
-            canRepeat = hasItem && player.isCommandAvailable(Player.COMMAND_SET_REPEAT_MODE),
+            canShuffle = hasItem && mixCategory == null && player.isCommandAvailable(Player.COMMAND_SET_SHUFFLE_MODE),
+            canRepeat = hasItem && mixCategory == null && player.isCommandAvailable(Player.COMMAND_SET_REPEAT_MODE),
             hasPrevious = player.hasPreviousMediaItem() &&
                 player.isCommandAvailable(Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM),
             hasNext = player.hasNextMediaItem() && player.isCommandAvailable(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM),
+            mixCategory = mixCategory,
         )
     }
 

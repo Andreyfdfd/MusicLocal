@@ -1,5 +1,6 @@
 package io.github.andreyfdfd.musiclocal.storage
 
+import io.github.andreyfdfd.musiclocal.mix.MixSourceTrack
 import androidx.room.AutoMigration
 import androidx.room.ColumnInfo
 import androidx.room.Dao
@@ -50,6 +51,12 @@ data class IndexChanges(val added: Int, val updated: Int, val removed: Int, val 
 
 @Dao
 abstract class TrackDao {
+    @Query("""
+        SELECT contentUri, title, artist, portableMediaId, genre FROM tracks
+        WHERE available = 1 ORDER BY contentUri
+    """)
+    internal abstract fun mixTracks(): Flow<List<MixSourceTrack>>
+
     @Query("SELECT * FROM tracks WHERE available = 1 ORDER BY title COLLATE NOCASE, contentUri")
     abstract fun observeAll(): Flow<List<LocalTrack>>
 

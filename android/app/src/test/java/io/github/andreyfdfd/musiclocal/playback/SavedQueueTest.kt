@@ -58,4 +58,16 @@ class SavedQueueTest {
         assertEquals(0L, predecessor.positionMs)
         assertNull(saved.withReadableTracks { false })
     }
+
+    @Test
+    fun restoresMixAndRebasesStagedCycleAlongWithCurrentTrack() {
+        val mix = SavedMix("rock", true, RepeatMode.One, nextCycleStart = 2)
+        val snapshot = saved.copy(shuffleEnabled = false, repeatMode = RepeatMode.Off, mix = mix)
+        val decoded = QueueCodec.decode(QueueCodec.encode(snapshot))
+        assertEquals(snapshot, decoded)
+        val restored = checkNotNull(decoded.withReadableTracks { it != tracks[0] })
+        assertEquals(mix.copy(nextCycleStart = 1), restored.mix)
+        assertEquals(0, restored.currentIndex)
+        assertEquals(snapshot.positionMs, restored.positionMs)
+    }
 }
