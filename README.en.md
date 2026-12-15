@@ -34,3 +34,9 @@ The Music Local project license is pending owner confirmation. The bundled compo
 
 
 [Official website](https://lunar-web-lovat.vercel.app/)
+
+## Contributors and mascot
+
+<img src="assets/lunar-cat.svg" width="112" alt="Happy Lunar Cat">
+
+**Lunar Cat** — official mascot of the Lunar ecosystem (honorary, non-code contributor).
