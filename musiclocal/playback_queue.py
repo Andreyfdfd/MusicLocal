@@ -10,24 +10,31 @@ def _relative_key(value):
     return str(value or "").replace("\\\\", "/").casefold()
 
 
-def save_queue(path, root, tracks):
-    write_json(path, {
+def save_queue(path, root, tracks, *, mix=None):
+    snapshot = {
         "version": 1,
         "root": str(root),
         "tracks": [[track.get("media_id") or "", track.get("relative_path") or ""] for track in tracks],
-    })
+    }
+    if mix is not None:
+        snapshot["lunar_mix"] = mix
+    write_json(path, snapshot)
 
 
 def restore_queue(path, root, tracks):
+    return restore_state(path, root, tracks)[0]
+
+
+def restore_state(path, root, tracks):
     try:
         snapshot = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        return []
+        return [], None
     if not isinstance(snapshot, dict) or snapshot.get("version") != 1:
-        return []
+        return [], None
     entries = snapshot.get("tracks")
     if not isinstance(entries, list):
-        return []
+        return [], None
 
     same_root = _relative_key(snapshot.get("root")) == _relative_key(root)
     by_media = {}
@@ -50,7 +57,8 @@ def restore_queue(path, root, tracks):
             track = by_media.get(media_id)
         if track is not None:
             restored.append(track)
-    return restored
+    mix = snapshot.get("lunar_mix")
+    return restored, mix if restored and isinstance(mix, str) else None
 
 
 def next_index(size, current, *, shuffle, wrap, unavailable):

@@ -51,7 +51,7 @@ from typing import Optional
 from functools import partial
 from itertools import chain
 
-from musiclocal import database, library, listening, playback_queue, playlists, scanning, transfer
+from musiclocal import database, library, listening, lunar_mix, playback_queue, playlists, scanning, transfer
 from musiclocal import listening_view, lunar_flow
 from musiclocal import settings as profile_settings
 from musiclocal.audio import VLCInitTask, VlcAudioEngine
@@ -3625,6 +3625,11 @@ class MainWindow(QMainWindow):
         self._last_progress_saved_ms = 0
         self.queue: list[dict] = []
         self.queue_index = -1
+        self._mix_active = None
+        self._mix_selected = self.settings.get("lunar_mix_selected", "all")
+        self._mix_groups = {}
+        self._mix_generation = 0
+        self._mix_task = None
         self._unavailable_queue_items = set()
         self.history: list[int] = []
         self.history_pos = -1
@@ -3766,6 +3771,8 @@ class MainWindow(QMainWindow):
             self.overview = lunar_flow.LunarOverview()
             self.overview.history_requested.connect(self.show_history)
             self.overview.favorites_requested.connect(self.show_favorites)
+            self.overview.mix_requested.connect(self._start_mix)
+            self.overview.mix_toggle_requested.connect(self._toggle_mix)
         else:
             self.overview = OverviewPage(AsyncCover(92, 12))
         self.overview.continue_requested.connect(self.toggle_play_pause)
@@ -3958,6 +3965,11 @@ class MainWindow(QMainWindow):
         self.queue = []
         self._unavailable_queue_items.clear()
         self.queue_index = -1
+        self._mix_generation += 1
+        self._mix_groups = {}
+        self._set_mix_mode(None)
+        if self._lunar:
+            self.overview.set_mix_catalog({}, self._mix_selected)
         self.history = []
         self.history_pos = -1
         self.player_bar.set_track(None)
@@ -4016,6 +4028,7 @@ class MainWindow(QMainWindow):
             self.home.load_albums("Количество треков", True)
             self.library.invalidate_results()
             self._select_first_track()
+            self._refresh_mix()
             self.statusBar().showMessage("Библиотека загружена; проверяем изменения…")
             self.start_scan(silent=True)
         else:
@@ -4138,6 +4151,7 @@ class MainWindow(QMainWindow):
             self.playlists_page.refresh()
         if not self.current_track or not self.current_path or not Path(self.current_path).is_file():
             self._select_first_track()
+        self._refresh_mix()
 
         self._cover_repair_task = self._make_cover_repair_task()
         QThreadPool.globalInstance().start(self._cover_repair_task, -2)
@@ -4730,16 +4744,67 @@ class MainWindow(QMainWindow):
             result.setdefault(key, value)
         return result
 
-    def _set_queue(self, tracks: list[dict], index: int = 0, shuffle: bool = False) -> None:
+    def _refresh_mix(self) -> None:
+        if not self._lunar or not self.music_folder:
+            return
+        self._mix_generation += 1
+        root = self.music_folder
+        self._mix_task = lunar_flow.MixCatalogTask(
+            self._mix_generation, lambda: fetch_all_tracks(root),
+            lambda track: resolve_track_path(track, root),
+        )
+        self._mix_task.signals.finished.connect(self._mix_catalog_ready)
+        QThreadPool.globalInstance().start(self._mix_task)
+
+    def _mix_catalog_ready(self, generation, data) -> None:
+        if self._closing or generation != self._mix_generation:
+            return
+        self._mix_task = None
+        if isinstance(data, Exception):
+            self.statusBar().showMessage(f"Lunar Mix · {data}", 5000)
+            return
+        self._mix_groups = data
+        if self._mix_selected not in data and not self._mix_active:
+            self._mix_selected = "all"
+        self.overview.set_mix_catalog({key: len(rows) for key, rows in data.items()}, self._mix_selected)
+
+    def _set_mix_mode(self, category) -> None:
+        self._mix_active = category
+        self.player_bar.shuffle_btn.setEnabled(category is None)
+        self.player_bar.repeat_btn.setEnabled(category is None)
+        if self._lunar:
+            self.overview.select_mix(self._mix_selected, category)
+
+    def _start_mix(self, category) -> None:
+        tracks = self._mix_groups.get(category)
+        if not tracks:
+            return
+        self._mix_selected = category
+        self.settings["lunar_mix_selected"] = category
+        last = lunar_mix.track_key(self.current_track) if self.current_track else None
+        self.overview.hero.pulse(self.overview.hero.rect().center().toPointF())
+        self._set_queue(lunar_mix.shuffled_cycle(tracks, last), mix=category)
+
+    def _toggle_mix(self) -> None:
+        if self._mix_active == self._mix_selected:
+            if self._vlc_init_pending and self._play_after_vlc_init:
+                self._play_after_vlc_init = False
+                return
+            self.toggle_play_pause()
+        else:
+            self._start_mix(self._mix_selected)
+
+    def _set_queue(self, tracks: list[dict], index: int = 0, shuffle: bool = False, *, mix=None) -> None:
         tracks = [self._normalise_track(track) for track in tracks]
         if not tracks:
             return
         self._resume_position_pending = 0
         self.settings["last_position_ms"] = 0
         self.queue = tracks
+        self._set_mix_mode(mix)
         self._unavailable_queue_items.clear()
         try:
-            playback_queue.save_queue(QUEUE_PATH, self.music_folder, tracks)
+            playback_queue.save_queue(QUEUE_PATH, self.music_folder, tracks, mix=mix)
         except OSError as exc:
             self.statusBar().showMessage(f"Не удалось сохранить очередь: {exc}", 5000)
         self.queue_index = max(0, min(index, len(tracks) - 1))
@@ -4954,11 +5019,13 @@ class MainWindow(QMainWindow):
                     pass
                 self.player_bar.set_playing(False)
                 self.home.now.set_playing(False)
+                self.overview.set_playing(False)
                 self.now_playing_page.set_playing(False)
             else:
                 self.player.play()
                 self.player_bar.set_playing(True)
                 self.home.now.set_playing(True)
+                self.overview.set_playing(True)
                 self.now_playing_page.set_playing(True)
         except Exception:
             try:
@@ -4996,16 +5063,24 @@ class MainWindow(QMainWindow):
     def play_next(self, *, ended: bool = False) -> None:
         if not self.queue:
             return
-        if ended and self.repeat_mode == 2:
+        if ended and self.repeat_mode == 2 and not self._mix_active:
             self._resume_position_pending = 0
             self._start_current()
             return
 
         index = playback_queue.next_index(
             len(self.queue), self.queue_index, shuffle=self.shuffle_enabled,
-            wrap=self.repeat_mode == 1, unavailable=self._unavailable_queue_items,
+            wrap=self.repeat_mode == 1 and not self._mix_active, unavailable=self._unavailable_queue_items,
         )
         if index is None:
+            if self._mix_active and len(self._unavailable_queue_items) < len(self.queue):
+                last = lunar_mix.track_key(self.current_track) if self.current_track else None
+                unavailable = {lunar_mix.track_key(self.queue[i]) for i in self._unavailable_queue_items}
+                tracks = [track for track in self._mix_groups.get(self._mix_active, self.queue)
+                          if lunar_mix.track_key(track) not in unavailable]
+                if tracks:
+                    self._set_queue(lunar_mix.shuffled_cycle(tracks, last), mix=self._mix_active)
+                    return
             self._stop_playback()
             return
         self._resume_position_pending = 0
@@ -5027,6 +5102,8 @@ class MainWindow(QMainWindow):
             self._start_current()
 
     def toggle_shuffle(self, enabled: bool) -> None:
+        if self._mix_active:
+            return
         self.shuffle_enabled = bool(enabled)
         self.settings["shuffle"] = self.shuffle_enabled
         self._settings_timer.start()
@@ -5036,6 +5113,8 @@ class MainWindow(QMainWindow):
         )
 
     def cycle_repeat(self) -> None:
+        if self._mix_active:
+            return
         self.repeat_mode = (self.repeat_mode + 1) % 3
         self.player_bar.set_repeat(self.repeat_mode)
         self.settings["repeat_mode"] = self.repeat_mode
@@ -5161,7 +5240,13 @@ class MainWindow(QMainWindow):
             except Exception:
                 pass
         self._player_media_path = ""
-        restored = playback_queue.restore_queue(QUEUE_PATH, self.music_folder, tracks)
+        restored, mix = playback_queue.restore_state(QUEUE_PATH, self.music_folder, tracks)
+        if self._lunar and mix in lunar_mix.labels():
+            self._mix_selected = mix
+            self.shuffle_enabled = False
+        else:
+            mix = None
+        self._set_mix_mode(mix)
         self.queue = [self._normalise_track(track) for track in (restored or tracks)]
         self._unavailable_queue_items.clear()
         saved_rel = self.settings.get("last_track_rel", "")
@@ -5419,7 +5504,7 @@ class MainWindow(QMainWindow):
             }
         try:
             if self.queue and not QUEUE_PATH.is_file():
-                playback_queue.save_queue(QUEUE_PATH, self.music_folder, self.queue)
+                playback_queue.save_queue(QUEUE_PATH, self.music_folder, self.queue, mix=self._mix_active)
             save_settings(self.settings)
         except OSError as exc:
             print(f"Не удалось сохранить настройки: {exc}", file=sys.stderr)

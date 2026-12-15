@@ -13,6 +13,7 @@ a = Analysis(
         ('local_music_moon.ico', '.'),
         ('assets/local_music_moon.png', 'assets'),
         ('musiclocal/design_tokens.json', 'musiclocal'),
+        ('shared/lunar_mix/genre_mapping.json', 'shared/lunar_mix'),
     ],
     hiddenimports=['vlc'] + mutagen_hiddenimports,
     hookspath=[],

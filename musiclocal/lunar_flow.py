@@ -6,11 +6,12 @@ from collections import deque
 from functools import lru_cache
 from pathlib import Path
 
-from PyQt6.QtCore import QPointF, QRectF, QSize, Qt, QTimer, pyqtSignal
+from PyQt6.QtCore import QObject, QPointF, QRectF, QRunnable, QSize, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QBrush, QColor, QIcon, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap
 from PyQt6.QtWidgets import QFrame, QGridLayout, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QPushButton, QVBoxLayout, QWidget
 
 from .collection_views import ITEM_DATA
+from . import lunar_mix
 from .design import ACCENT, ACCENT_HOVER, ACCENT_PRESSED, BG, BG_DEEP, BORDER, DIM, LUNAR, MUTED, SURFACE, SURFACE_ACTIVE, SURFACE_HOVER, TEXT
 from .visuals import ElidedLabel
 
@@ -143,6 +144,8 @@ class LunarHero(QFrame):
             self.setFixedHeight(LAYOUT["hero_height"])
         self._moon = QPixmap(str(MOON_PATH)) if moon else QPixmap()
         self._ink_strength = ink_strength
+        self._mix_gain = 0.
+        self._mix_target = 0.
         self._pulses = deque(maxlen=MOTION["impulse_limit"])
         self._motion = "full"
         self._timer = QTimer(self)
@@ -172,6 +175,13 @@ class LunarHero(QFrame):
             self._pulses.popleft()
         self.sync_timer()
         self.update()
+
+    def set_mix_playing(self, playing):
+        target = float(playing)
+        if target != self._mix_target:
+            self._mix_target = target
+            self.pulse(QPointF(self.width() / 2, self.height() / 2))
+            self.update()
 
     def showEvent(self, event):
         super().showEvent(event)
@@ -220,6 +230,10 @@ class LunarHero(QFrame):
         phase = (now - WAVE_EPOCH) * .32 if self._motion == "full" else 0
         count = WAVE["lines"]
         spread = .45 if self._motion == "reduced" else 1
+        if self._motion == "full":
+            self._mix_gain += (self._mix_target - self._mix_gain) * .10
+        else:
+            self._mix_gain = self._mix_target
         lifetime = MOTION["impulse_ms"] / 1000
         pulses = [(x, y, (now - start) / lifetime) for x, y, start in self._pulses]
         steps = max(1, math.ceil(w / WAVE["sample_gap"]))
@@ -245,7 +259,7 @@ class LunarHero(QFrame):
             ink = QColor(WAVE["ink"])
             fade = QLinearGradient(0, 0, w, 0)
             for at, alpha in ((0, 0), (.24, 11), (.49, 37), (.74, 112), (1, 21)):
-                ink.setAlpha(round(self._ink_strength * alpha * (1 - abs(layer) * .85)))
+                ink.setAlpha(round(self._ink_strength * alpha * (1 + self._mix_gain * .38) * (1 - abs(layer) * .85)))
                 fade.setColorAt(at, ink)
             pen = QPen()
             pen.setBrush(QBrush(fade))
@@ -264,6 +278,36 @@ def label(text, name):
     return widget
 
 
+def track_count(count):
+    last = count % 10
+    word = "треков"
+    if not 11 <= count % 100 <= 14:
+        word = "трек" if last == 1 else "трека" if 2 <= last <= 4 else word
+    return f"{count:,} {word}".replace(",", " ")
+
+
+class MixCatalogSignals(QObject):
+    finished = pyqtSignal(int, object)
+
+
+class MixCatalogTask(QRunnable):
+    def __init__(self, generation, load_tracks, resolve):
+        super().__init__()
+        self.generation = generation
+        self.load_tracks = load_tracks
+        self.resolve = resolve
+        self.signals = MixCatalogSignals()
+
+    def run(self):
+        try:
+            tracks = (dict(track, file_path=path) for track in self.load_tracks()
+                      if (path := self.resolve(track)) and Path(path).is_file())
+            result = lunar_mix.catalog(tracks)
+        except Exception as error:
+            result = error
+        self.signals.finished.emit(self.generation, result)
+
+
 class LunarOverview(QWidget):
     continue_requested = pyqtSignal()
     library_requested = pyqtSignal()
@@ -272,6 +316,8 @@ class LunarOverview(QWidget):
     history_requested = pyqtSignal()
     favorites_requested = pyqtSignal()
     track_requested = pyqtSignal(str)
+    mix_requested = pyqtSignal(str)
+    mix_toggle_requested = pyqtSignal()
 
     def __init__(self):
         super().__init__()
@@ -298,13 +344,41 @@ class LunarOverview(QWidget):
         copy.addSpacing(SPACE["small"])
         self.resume = QPushButton()
         self.resume.setObjectName("LunarPrimary")
+        self.resume.setMinimumWidth(196)
         self.resume.setCursor(Qt.CursorShape.PointingHandCursor)
         self.resume.setIconSize(QSize(18, 18))
         self.resume.clicked.connect(self._resume_or_browse)
         copy.addWidget(self.resume, alignment=Qt.AlignmentFlag.AlignLeft)
         copy.addStretch()
-        hero.addLayout(copy, 5)
-        hero.addStretch(4)
+        hero.addLayout(copy, 1)
+        mix = QVBoxLayout()
+        mix.setSpacing(SPACE["small"])
+        mix.addStretch()
+        mix_title = label("Lunar Mix", "LunarSection")
+        mix.addWidget(mix_title, alignment=Qt.AlignmentFlag.AlignHCenter)
+        self.mix_play = QPushButton()
+        self.mix_play.setObjectName("LunarMixPlay")
+        self.mix_play.setFixedSize(72, 72)
+        self.mix_play.setIconSize(QSize(30, 30))
+        self.mix_play.clicked.connect(self.mix_toggle_requested.emit)
+        mix.addWidget(self.mix_play, alignment=Qt.AlignmentFlag.AlignHCenter)
+        self.mix_count = label("Подбираем треки…", "LunarCaption")
+        mix.addWidget(self.mix_count, alignment=Qt.AlignmentFlag.AlignHCenter)
+        mix.addStretch()
+        hero.addLayout(mix)
+        hero.addStretch(1)
+
+        self._mix_buttons = {}
+        self._mix_sizes = {}
+        self._mix_selected = "all"
+        self._mix_active = None
+        self._mix_strip = QWidget()
+        self._mix_genres = QGridLayout(self._mix_strip)
+        self._mix_genres.setContentsMargins(0, 0, 0, 0)
+        self._mix_genres.setSpacing(SPACE["small"])
+        root.addWidget(self._mix_strip, alignment=Qt.AlignmentFlag.AlignHCenter)
+        self._mix_strip.hide()
+        self.set_mix_playing(self.resume.text() == "Пауза")
 
         grid = QGridLayout()
         grid.setHorizontalSpacing(SPACE["large"])
@@ -363,6 +437,49 @@ class LunarOverview(QWidget):
         compact = self.width() < LAYOUT["compact_width"]
         self.hero.setFixedHeight(LAYOUT["hero_compact_height" if compact else "hero_height"])
         self.title.setStyleSheet(f"font-size: {TYPE['display_compact' if compact else 'display']}px")
+        self._layout_mix_genres()
+
+    def set_mix_catalog(self, counts, selected):
+        self._mix_sizes = counts
+        for key in list(self._mix_buttons):
+            if key not in counts:
+                self._mix_buttons.pop(key).deleteLater()
+        for key, name in lunar_mix.labels().items():
+            if key in counts and key not in self._mix_buttons:
+                button = QPushButton(name)
+                button.setObjectName("LunarMixGenre")
+                button.setMinimumWidth(80)
+                button.setCheckable(True)
+                button.clicked.connect(lambda _, genre=key: self.mix_requested.emit(genre))
+                self._mix_buttons[key] = button
+        self._layout_mix_genres()
+        self.select_mix(selected, self._mix_active)
+        self._mix_strip.setVisible(bool(counts))
+
+    def _layout_mix_genres(self):
+        columns = 6 if self.width() >= 870 else 4
+        for index, key in enumerate(key for key in lunar_mix.labels() if key in self._mix_buttons):
+            self._mix_genres.addWidget(self._mix_buttons[key], index // columns, index % columns)
+
+    def select_mix(self, selected, active):
+        self._mix_selected = selected
+        self._mix_active = active
+        for key, button in self._mix_buttons.items():
+            button.setChecked(key == selected)
+            button.setToolTip(track_count(self._mix_sizes[key]))
+        count = self._mix_sizes.get(selected, 0)
+        self.mix_count.setText(track_count(count) if count else "Нет доступных треков")
+        self.set_mix_playing(False)
+
+    def set_mix_playing(self, playing):
+        active = playing and self._mix_active is not None
+        title = "Приостановить Lunar Mix" if active else "Воспроизвести Lunar Mix"
+        if self.mix_play.accessibleName() != title:
+            self.mix_play.setAccessibleName(title)
+            self.mix_play.setToolTip(title)
+            self.mix_play.setIcon(icon("pause" if active else "play", BG_DEEP))
+        self.mix_play.setEnabled(bool(self._mix_sizes) or self._mix_active is not None)
+        self.hero.set_mix_playing(active)
 
     def _resume_or_browse(self):
         if self._has_track:
@@ -380,6 +497,7 @@ class LunarOverview(QWidget):
         self.set_playing(False)
 
     def set_playing(self, playing):
+        self.set_mix_playing(playing)
         title, glyph = ("Пауза", "pause") if playing else ("Продолжить", "play")
         if not self._has_track:
             title, glyph = "Открыть медиатеку", "next"
@@ -437,6 +555,20 @@ def stylesheet():
         #LunarPrimary:hover {{ background: {ACCENT_HOVER}; }}
         #LunarPrimary:pressed {{ background: {ACCENT_PRESSED}; }}
         #LunarPrimary:focus {{ border-color: {TEXT}; }}
+        #LunarMixPlay {{
+            border: 2px solid transparent; border-radius: 36px; background: {ACCENT};
+        }}
+        #LunarMixPlay:hover {{ background: {ACCENT_HOVER}; }}
+        #LunarMixPlay:pressed {{ background: {ACCENT_PRESSED}; border-color: {BG_DEEP}; }}
+        #LunarMixPlay:focus {{ border-color: {TEXT}; }}
+        #LunarMixPlay:disabled {{ background: {SURFACE_ACTIVE}; }}
+        #LunarMixGenre {{
+            color: {MUTED}; background: {SURFACE}; border: 1px solid {BORDER};
+            border-radius: {RADIUS["control"]}px; padding: 5px 8px;
+        }}
+        #LunarMixGenre:hover {{ background: {SURFACE_HOVER}; color: {TEXT}; }}
+        #LunarMixGenre:checked {{ color: {ACCENT}; border-color: {ACCENT}; background: {SURFACE_ACTIVE}; }}
+        #LunarMixGenre:focus {{ border-color: {TEXT}; }}
         #LunarShortcut {{
             background: {SURFACE}; border-color: {BORDER}; color: {TEXT}; text-align: left;
             padding: 0 16px; min-height: {LAYOUT["row_height"]}px;

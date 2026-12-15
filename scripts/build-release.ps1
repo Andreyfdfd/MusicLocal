@@ -1,4 +1,8 @@
-param([string]$Python = 'python')
+param(
+    [string]$Python = 'python',
+    [ValidatePattern('^[A-Za-z0-9._-]+\.exe$')]
+    [string]$InstallerName = 'MusicLocal-2.0.0-Setup.exe'
+)
 
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
@@ -41,7 +45,7 @@ dotnet @publishArgs
 $setup = Join-Path $published 'Setup.exe'
 $test = Start-Process -FilePath $setup -ArgumentList '--self-test' -WindowStyle Hidden -Wait -PassThru
 if ($test.ExitCode -ne 0) { throw "Installer self-test failed ($($test.ExitCode))." }
-$name = 'MusicLocal-2.0.0-Setup.exe'
+$name = $InstallerName
 $installer = Join-Path $output $name
 Copy-Item -LiteralPath $setup -Destination $installer -Force
 $hash = (Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash.ToLowerInvariant()
