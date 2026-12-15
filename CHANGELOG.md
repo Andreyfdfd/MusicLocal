@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.1.0 — Lunar Flow
+
+- Updated track, artist, album and genre navigation.
+- Lunar Cat, interactive animations and Stardust.
+- Cinematic yearly recap with artist Easter eggs.
+- Russian and English localization.
+- Functional settings and visual preferences.
+- F11 fullscreen and hierarchical Escape navigation.
+- Background GitHub release checks.
+- About page and official website.
+
 ## 2.0.0 — Windows-версия принята
 
 - Lunar Flow с интерактивной волной, адаптивной главной и обновлённым плеером.

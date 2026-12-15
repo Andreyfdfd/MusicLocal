@@ -1,6 +1,6 @@
 <img src="assets/local_music_moon.png" width="72" alt="Фирменная луна Music Local">
 
-# Music Local 2.0
+# Music Local 2.1
 
 Локальный музыкальный плеер для Windows с интерфейсом Lunar Flow. [English](README.en.md)
 
@@ -14,7 +14,7 @@
 
 ## Установка
 
-Сборка 2.0.0 подготовлена к выпуску. После публикации скачай `MusicLocal-2.0.0-Setup.exe` и файл SHA-256 со страницы версии. [GitHub Releases](https://github.com/Andreyfdfd/YandexMusicLocal/releases/tag/v2.0.0)
+Сборка 2.1.0 подготовлена к выпуску. После публикации скачай `MusicLocal-2.1.0-Setup.exe` и файл SHA-256 со страницы версии. [GitHub Releases](https://github.com/Andreyfdfd/MusicLocal/releases/tag/v2.1.0)
 
 Рекомендуемая система — Windows 11 x64. Установщик включает Python, Qt, libVLC и .NET Desktop Runtime. Установка в пользовательскую папку выполняется автономно. Ярлык в меню «Пуск» включён по умолчанию, ярлык на рабочем столе можно отключить. При первом запуске выбери существующую папку с музыкой.
 
@@ -31,3 +31,6 @@ python -m venv .venv
 Для воспроизведения из исходников требуется VLC x64. Для сборки установщика используются Python 3.14 x64, PowerShell 7 и .NET 10 SDK. [Архитектура](docs/ARCHITECTURE.md) · [Изменения](CHANGELOG.md) · [Дорожная карта](docs/ROADMAP.md)
 
 Лицензия на код Music Local ожидает подтверждения владельца. Лицензии компонентов перечислены отдельно. [Уведомления о зависимостях](docs/THIRD-PARTY-NOTICES.txt)
+
+
+[Официальный сайт](https://lunar-web-lovat.vercel.app/)

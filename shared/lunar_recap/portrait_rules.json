@@ -1,0 +1,8 @@
+{
+  "schema_version": 1,
+  "minimum_history_ms": 1800000,
+  "minimum_genre_share": 0.35,
+  "repeat_track_share": 0.3,
+  "minimum_repeat_sessions": 5,
+  "special_requires_first_place": true
+}

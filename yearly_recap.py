@@ -37,7 +37,7 @@ def fetch_available_years(conn: sqlite3.Connection) -> list[int]:
     return [int(row[0]) for row in rows if row and row[0] is not None]
 
 
-def fetch_yearly_recap(
+def _fetch_yearly_recap_legacy(
     conn: sqlite3.Connection,
     year: int,
     *,
@@ -273,3 +273,22 @@ def fetch_yearly_recap(
         "top_day": top_day,
         "top_genres": top_genres,
     }
+
+
+# LUNAR_RECAP_EXTENDED_STATISTICS
+
+def fetch_yearly_recap(conn, year, *, top_limit=10):
+    """Preserve the original API and add Recap 2.0 data."""
+    from musiclocal.recap_statistics import (
+        fetch_extended_recap
+    )
+
+    result = _fetch_yearly_recap_legacy(
+        conn, year, top_limit=top_limit
+    )
+
+    result["extended"] = fetch_extended_recap(
+        conn, year
+    )
+
+    return result

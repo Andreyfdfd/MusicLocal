@@ -59,7 +59,7 @@ def append_notices(app, dotnet):
     for name in ("LICENSE.txt", "ThirdPartyNotices.txt"):
         shutil.copyfile(dotnet / name, licenses / f"dotnet-{name}")
     (app / "BUILD_INFO.txt").write_text(
-        "Music Local 2.0.0\nPlatform: Windows x64\nApplication: YandexMusicLocal.exe\n"
+        "Music Local 2.1.0\nPlatform: Windows x64\nApplication: YandexMusicLocal.exe\n"
         f"Python: {sys.version.split()[0]}\nVideoLAN: {VLC_VERSION}\n" + "\n".join(versions) + "\n",
         encoding="utf-8",
     )

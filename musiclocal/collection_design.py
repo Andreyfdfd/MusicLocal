@@ -1,4 +1,5 @@
 """Reusable virtual lists, artwork, cards and headings for the Lunar Flow library."""
+from . import ui_language as _ui
 
 import hashlib
 import math
@@ -15,6 +16,7 @@ from PyQt6.QtWidgets import (
 )
 
 from . import lunar_flow as flow
+from .genre_art import genre_art
 from .formatting import format_ms
 from .startup import ResultTask
 
@@ -29,6 +31,8 @@ class Entry:
     kind: str = "tracks"
     track: dict | None = None
     heading: bool = False
+    artwork_audio: str = ""
+    album_count: int = 0
 
 
 def track_entry(track, index, subtitle="", detail=""):
@@ -37,7 +41,7 @@ def track_entry(track, index, subtitle="", detail=""):
 
 
 def action(text, icon, callback, *, primary=False):
-    button = QPushButton(flow.icon(icon, flow.BG_DEEP if primary else flow.MUTED), text)
+    button = _ui.bind(QPushButton(flow.icon(icon, flow.BG_DEEP if primary else flow.MUTED), text), text)
     button.setObjectName("LunarPrimary" if primary else "LunarLibraryAction")
     button.setCursor(Qt.CursorShape.PointingHandCursor)
     button.clicked.connect(lambda: callback())
@@ -51,9 +55,156 @@ def font(size, weight=QFont.Weight.Normal):
     return result
 
 
+
+# LUNAR_PLAYLISTS_REFINEMENT
+
+@lru_cache(maxsize=128)
+def playlist_art(key, size=240):
+    digest = hashlib.blake2s(
+        str(key).encode("utf-8"), digest_size=8
+    ).digest()
+
+    variant = digest[0] % 5
+
+    canvas = QPixmap(size, size)
+    canvas.fill(QColor("#101012"))
+
+    painter = QPainter(canvas)
+    painter.setRenderHint(
+        QPainter.RenderHint.Antialiasing
+    )
+    painter.scale(size/240, size/240)
+
+    gold = QColor("#c6a52e")
+    bright = QColor("#ffdf00")
+    dark = QColor("#302819")
+
+    def circle(x, y, r, color):
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(color)
+        painter.drawEllipse(QPointF(x, y), r, r)
+
+    def polygon(points, color):
+        path = QPainterPath()
+        path.moveTo(*points[0])
+
+        for point in points[1:]:
+            path.lineTo(*point)
+
+        path.closeSubpath()
+
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(color)
+        painter.drawPath(path)
+
+    # Stars vary with the stable playlist identifier.
+    for i in range(13):
+        x = (digest[i%8]*7+i*37) % 240
+        y = (digest[(i+3)%8]*3+i*19) % 120
+        circle(x, y, 1.2, QColor("#78652d"))
+
+    if variant == 0:
+        # Night journey.
+        circle(160, 65, 39, gold)
+        circle(176, 51, 35, QColor("#101012"))
+
+        polygon([
+            (0,190),(50,112),(99,180),
+            (155,94),(240,190),(240,240),(0,240)
+        ], dark)
+
+        polygon([
+            (90,240),(143,164),(155,164),(170,240)
+        ], gold)
+
+    elif variant == 1:
+        # Energy.
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+
+        for i in range(12):
+            color = QColor(gold)
+            color.setAlpha(45+i*16)
+            painter.setPen(QPen(color, 2.2))
+
+            path = QPainterPath()
+            path.moveTo(i*24-100, 240)
+            path.lineTo(i*24+40, 20)
+            path.lineTo(i*24+5, 142)
+            path.lineTo(i*24+105, 0)
+            painter.drawPath(path)
+
+    elif variant == 2:
+        # Another world.
+        circle(120, 115, 58, dark)
+
+        painter.setPen(QPen(gold, 2))
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.drawEllipse(QPointF(120,115),58,58)
+
+        painter.save()
+        painter.translate(120,115)
+        painter.rotate(-28)
+        painter.setPen(QPen(bright, 2.5))
+        painter.drawEllipse(QRectF(-107,-25,214,50))
+        painter.restore()
+
+        circle(198, 62, 6, bright)
+
+    elif variant == 3:
+        # Quiet horizon.
+        circle(120, 87, 47, gold)
+
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+
+        for i in range(12):
+            color = QColor(gold)
+            color.setAlpha(80+i*9)
+            painter.setPen(QPen(color, 1.4))
+
+            path = QPainterPath()
+
+            for x in range(0,241,3):
+                y = 130+i*9+math.sin(
+                    x*.034+i*.32
+                )*9
+
+                if x == 0:
+                    path.moveTo(x,y)
+                else:
+                    path.lineTo(x,y)
+
+            painter.drawPath(path)
+
+    else:
+        # Road to the moon.
+        circle(120, 71, 44, gold)
+
+        polygon([
+            (0,163),(54,93),(112,153),
+            (178,102),(240,165),(240,240),(0,240)
+        ], dark)
+
+        polygon([
+            (49,240),(111,150),(129,150),(191,240)
+        ], QColor("#19191d"))
+
+        painter.setPen(QPen(
+            bright, 2, Qt.PenStyle.DashLine
+        ))
+        painter.drawLine(
+            QPointF(120,153), QPointF(120,240)
+        )
+
+    painter.end()
+    return canvas
+
+
 @lru_cache(maxsize=144)
 def motif(kind, name, size=120):
     """Draw a small, stable cover when the collection has no image."""
+    if kind == "playlist":
+        return playlist_art(name, size)
+
     digest = hashlib.blake2s(name.encode("utf-8"), digest_size=3).digest()
     phase = digest[0] / 31
     color = QColor(flow.ACCENT)
@@ -64,12 +215,27 @@ def motif(kind, name, size=120):
     painter.setRenderHint(QPainter.RenderHint.Antialiasing)
     painter.scale(size / 120, size / 120)
     if kind == "artists":
-        painter.setPen(QPen(QColor("#5f5540"), 1.1))
-        painter.drawEllipse(QRectF(13, 12, 94, 94))
-        painter.setPen(QPen(color, 2))
-        painter.drawEllipse(QRectF(48, 30, 24, 26))
-        painter.drawArc(QRectF(32, 57, 56, 65), 4 * 16, 172 * 16)
-        painter.drawArc(QRectF(22, 21, 76, 76), int(phase * 300), 61 * 16)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QColor("#151518"))
+        painter.drawRect(QRectF(0, 0, 120, 120))
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        for radius in (36, 47, 57):
+            orbit = QColor(flow.ACCENT)
+            orbit.setAlpha(25 + digest[1] % 35)
+            painter.setPen(QPen(orbit, 1.1))
+            painter.drawArc(
+                QRectF(60-radius, 60-radius, radius*2, radius*2),
+                int(phase*256), 270*16
+            )
+        initials = "".join(
+            word[0].upper() for word in name.split()[:2]
+        ) or "?"
+        painter.setFont(font(32, QFont.Weight.DemiBold))
+        painter.setPen(QColor(flow.ACCENT))
+        painter.drawText(
+            QRectF(0, 0, 120, 120),
+            int(Qt.AlignmentFlag.AlignCenter), initials
+        )
     elif kind in ("playlist", "genres", "favorites", "history"):
         painter.setPen(QPen(color, 1.3))
         for strand in range(5):
@@ -104,7 +270,9 @@ class CoverShelf(QObject):
         self.pending = {}
 
     def image(self, entry, size):
-        audio = entry.track.get("file_path", "") if entry.track else ""
+        audio = entry.artwork_audio or (
+            entry.track.get("file_path", "") if entry.track else ""
+        )
         key = (entry.cover, audio, size)
         if not (entry.cover or audio):
             return None
@@ -204,6 +372,8 @@ class EntryDelegate(QStyledItemDelegate):
         if self.view.cards:
             return self.view.gridSize()
         entry = index.data(Qt.ItemDataRole.UserRole)
+        if entry.kind == "history":
+            return QSize(100, 72)
         return QSize(100, 34 if entry.heading or entry.kind == "more" else 62)
 
     def paint(self, painter, option, index):
@@ -242,14 +412,159 @@ class EntryDelegate(QStyledItemDelegate):
         painter.setClipPath(path)
         image = self.shelf.image(entry, size)
         if image is not None:
-            painter.drawImage(QRectF(rect), image, QRectF(image.rect()))
+            source = QRectF(image.rect())
+            ratio = rect.width() / max(1, rect.height())
+            if source.width() / max(1, source.height()) > ratio:
+                width = source.height() * ratio
+                source = QRectF(
+                    (source.width()-width)/2, 0,
+                    width, source.height()
+                )
+            else:
+                height = source.width() / ratio
+                source = QRectF(
+                    0, (source.height()-height)/2,
+                    source.width(), height
+                )
+            painter.drawImage(QRectF(rect), image, source)
         else:
             seed = entry.title if entry.kind in ("artists", "genres", "playlist") else entry.detail
             art = motif(entry.kind, seed)
             painter.drawPixmap(rect, art, art.rect())
         painter.restore()
 
+    # LUNAR_ARTISTS_REFINEMENT
+    @staticmethod
+    def album_art_rect(rect):
+        inner = rect.adjusted(10, 10, -10, -10)
+        side = max(1, min(inner.width(), inner.height()-62))
+        return QRect(inner.x()+(inner.width()-side)//2, inner.y(), side, side)
+
+    @classmethod
+    def album_play_rect(cls, rect):
+        art = cls.album_art_rect(rect)
+        return QRect(art.right()-42, art.bottom()-42, 36, 36)
+
     def _card(self, painter, rect, option, entry):
+        if entry.kind == "albums":
+            self._surface(painter, rect, option, card=True)
+            art = self.album_art_rect(rect)
+            self._art(painter, art, entry, 256)
+            self._text(painter, QRect(rect.x()+10, art.bottom()+7, rect.width()-20, 25), entry.title, 17, flow.TEXT, True)
+            self._text(painter, QRect(rect.x()+10, art.bottom()+33, rect.width()-20, 20), entry.subtitle, 13, flow.MUTED)
+            if entry.album_count:
+                button = self.album_play_rect(rect)
+                painter.setPen(Qt.PenStyle.NoPen)
+                painter.setBrush(QColor(flow.ACCENT))
+                painter.drawEllipse(button)
+                flow.icon("play", flow.BG_DEEP).paint(painter, button.adjusted(9,9,-9,-9))
+            return
+
+
+        if entry.kind == "playlist":
+            self._surface(painter, rect, option, card=True)
+
+            inner = rect.adjusted(10,8,-10,-8)
+            side = max(1,min(
+                inner.width(), inner.height()-56
+            ))
+
+            art = QRect(
+                inner.x()+(inner.width()-side)//2,
+                inner.y(), side, side
+            )
+
+            image = playlist_art(entry.key, 256)
+
+            clip = QPainterPath()
+            clip.addRoundedRect(QRectF(art),10,10)
+
+            painter.save()
+            painter.setClipPath(clip)
+            painter.drawPixmap(art,image,image.rect())
+            painter.restore()
+
+            self._text(
+                painter,
+                QRect(inner.x(),art.bottom()+7,
+                      inner.width(),25),
+                entry.title,19,flow.TEXT,True
+            )
+
+            self._text(
+                painter,
+                QRect(inner.x(),art.bottom()+33,
+                      inner.width(),19),
+                entry.subtitle,13,flow.MUTED
+            )
+
+            return
+
+        # LUNAR_GENRES_REFINEMENT
+        if entry.kind == "genres":
+            self._surface(painter, rect, option, card=True)
+
+            art = QRect(
+                rect.x()+3, rect.y()+3,
+                rect.width()-6, rect.height()-66
+            )
+            image = genre_art(entry.title)
+            clip = QPainterPath()
+            clip.addRoundedRect(QRectF(art), 10, 10)
+            painter.save()
+            painter.setClipPath(clip)
+            painter.drawPixmap(art, image, image.rect())
+            painter.restore()
+
+            self._text(
+                painter,
+                QRect(rect.x()+15, rect.bottom()-57,
+                      rect.width()-30, 29),
+                _ui.tr(entry.title), 22, flow.TEXT, True
+            )
+            self._text(
+                painter,
+                QRect(rect.x()+15, rect.bottom()-29,
+                      rect.width()-30, 21),
+                entry.subtitle, 14, flow.MUTED
+            )
+            return
+        if entry.kind == "artists":
+            hover = bool(option.state & QStyle.StateFlag.State_MouseOver)
+            selected = bool(option.state & QStyle.StateFlag.State_Selected)
+            if hover or selected:
+                self._surface(painter, rect, option, card=True)
+
+            inner = rect.adjusted(12, 8, -12, -8)
+            side = max(1, min(inner.width(), inner.height()-60))
+            art = QRect(
+                inner.x() + (inner.width()-side)//2,
+                inner.y(), side, side
+            )
+            self._art(painter, art, entry, 256)
+
+            if hover:
+                painter.setPen(Qt.PenStyle.NoPen)
+                painter.setBrush(QColor(flow.ACCENT))
+                painter.drawEllipse(
+                    QPointF(art.right()-25, art.bottom()-25), 19, 19
+                )
+                flow.icon("play", flow.BG_DEEP).paint(
+                    painter,
+                    QRect(art.right()-36, art.bottom()-36, 22, 22)
+                )
+
+            self._text(
+                painter,
+                QRect(inner.x(), art.bottom()+10, inner.width(), 25),
+                entry.title, 19, flow.TEXT, True
+            )
+            self._text(
+                painter,
+                QRect(inner.x(), art.bottom()+36, inner.width(), 20),
+                entry.subtitle, 13, flow.MUTED
+            )
+            return
         self._surface(painter, rect, option, card=True)
         inner = rect.adjusted(10, 10, -10, -10)
         art = QRect(inner.x(), inner.y(), inner.width(), inner.height() - 53)
@@ -260,10 +575,89 @@ class EntryDelegate(QStyledItemDelegate):
         self._text(painter, QRect(inner.x(), art.bottom() + 6, inner.width(), 23), entry.title, 17, flow.TEXT, True)
         self._text(painter, QRect(inner.x(), art.bottom() + 29, inner.width(), 18), entry.subtitle, 13, flow.MUTED)
 
+    # LUNAR_HISTORY_REFINEMENT
     def _row(self, painter, rect, option, entry):
+        if entry.kind == "history":
+            hover = bool(
+                option.state & QStyle.StateFlag.State_MouseOver
+            )
+            selected = bool(
+                option.state & QStyle.StateFlag.State_Selected
+            )
+
+            if hover or selected:
+                self._surface(painter, rect, option)
+
+            # Thin chronological guide.
+            painter.setPen(QPen(QColor("#51472a"), 1))
+            painter.drawLine(
+                rect.x()+9, rect.top(),
+                rect.x()+9, rect.bottom()
+            )
+
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor("#b79b39"))
+            painter.drawEllipse(
+                QPointF(rect.x()+9, rect.center().y()), 2.5, 2.5
+            )
+
+            cover = QRect(
+                rect.x()+22, rect.y()+7, 54, 54
+            )
+
+            self._art(painter, cover, entry, 96)
+
+            if hover:
+                painter.fillRect(
+                    cover.adjusted(3,3,-3,-3),
+                    QColor(12,12,15,175)
+                )
+                flow.icon("play", flow.ACCENT).paint(
+                    painter, cover.adjusted(15,15,-15,-15)
+                )
+
+            x = cover.right()+17
+            text_width = max(20, rect.right()-x-170)
+
+            self._text(
+                painter,
+                QRect(x, rect.y()+8, text_width, 27),
+                entry.title, 18, flow.TEXT, True
+            )
+
+            self._text(
+                painter,
+                QRect(x, rect.y()+35, text_width, 22),
+                entry.subtitle, 14, flow.MUTED
+            )
+
+            self._text(
+                painter,
+                QRect(rect.right()-153, rect.y()+20, 145, 28),
+                entry.detail, 14, flow.MUTED
+            )
+
+            painter.setPen(QPen(QColor("#25252a"), 1))
+            painter.drawLine(
+                x, rect.bottom(),
+                rect.right()-12, rect.bottom()
+            )
+            return
         track = entry.track
         playing = track is not None and str(track.get("file_path", "")).casefold() == self.view.entry_model.playing
         self._surface(painter, rect, option, playing)
+        library_row = getattr(self.view, "lunar_tracks", False)
+
+        if library_row and not playing and not (
+            option.state & (
+                QStyle.StateFlag.State_Selected |
+                QStyle.StateFlag.State_MouseOver
+            )
+        ):
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor(flow.SURFACE))
+            painter.drawRoundedRect(QRectF(rect), 8, 8)
+
         cover = QRect(rect.x() + 9, rect.y() + 7, 45, 45)
         self._art(painter, cover, entry, 64)
         hover = bool(option.state & QStyle.StateFlag.State_MouseOver)
@@ -277,7 +671,15 @@ class EntryDelegate(QStyledItemDelegate):
         tail = 150 if track else 156 if entry.detail else 12
         middle = max(60, rect.width() - 75 - tail)
         name_width = middle * 57 // 100 if track and middle > 305 else middle
-        self._text(painter, QRect(x, rect.y() + 7, name_width, 23), entry.title, 16, flow.TEXT, True, highlight=True)
+        self._text(
+            painter,
+            QRect(x, rect.y() + 7, name_width, 23),
+            entry.title,
+            16,
+            flow.ACCENT if library_row and playing else flow.TEXT,
+            True,
+            highlight=True
+        )
         subtitle = entry.subtitle
         if track and name_width == middle and entry.detail:
             subtitle = " · ".join(filter(None, (subtitle, entry.detail)))
@@ -290,7 +692,19 @@ class EntryDelegate(QStyledItemDelegate):
             duration = format_ms(track.get("duration_ms") or 0)
             self._text(painter, QRect(favorite.x() - 55, rect.y() + 17, 47, 22), duration, 13, flow.MUTED)
             glyph_color = flow.ACCENT if track.get("favorite") else flow.MUTED
-            flow.icon("favorites", glyph_color).paint(painter, favorite.adjusted(7, 7, -7, -7))
+            if track.get("favorite"):
+                lunar_heart(
+                    painter,
+                    favorite.center().x()-10,
+                    favorite.center().y()-10,
+                    20,
+                    flow.ACCENT
+                )
+            else:
+                flow.icon("favorites", glyph_color).paint(
+                    painter,
+                    favorite.adjusted(7, 7, -7, -7)
+                )
             painter.setBrush(QColor(flow.MUTED))
             painter.setPen(Qt.PenStyle.NoPen)
             for offset in (-5, 0, 5):
@@ -330,6 +744,7 @@ class EntryDelegate(QStyledItemDelegate):
 
 class EntryView(QListView):
     opened = pyqtSignal(object)
+    album_play = pyqtSignal(object)
     favorite = pyqtSignal(object)
     menu = pyqtSignal(object, object)
 
@@ -374,6 +789,30 @@ class EntryView(QListView):
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
+
+        if self.cards and getattr(self, "lunar_albums_grid", False):
+            width = max(160, self.viewport().width()-1)
+            cell = width // max(1, min(6, width//230))
+            self.setGridSize(QSize(cell, min(cell, 300)+82))
+            return
+
+        if self.cards and getattr(self, "lunar_genres_grid", False):
+            width = max(160, self.viewport().width()-1)
+            columns = max(1, min(4, width//260))
+            cell = width//columns
+            self.setGridSize(QSize(cell, int(cell*.53)+72))
+            return
+
+        if self.cards and getattr(
+            self, "lunar_playlists_grid", False
+        ):
+            width = max(160,self.viewport().width()-1)
+            columns = max(1,min(4,width//245))
+            cell = width//columns
+            self.setGridSize(QSize(
+                cell,min(290,cell)+66
+            ))
+            return
         if self.cards:
             width = max(160, self.viewport().width() - 1)
             columns = max(1, min(6, width // self.cell_width))
@@ -392,6 +831,12 @@ class EntryView(QListView):
     def mousePressEvent(self, event):
         index = self.indexAt(event.position().toPoint())
         entry = index.data(Qt.ItemDataRole.UserRole)
+        if entry and self.cards and entry.kind == "albums" and entry.album_count and event.button() == Qt.MouseButton.LeftButton:
+            rect = self.visualRect(index).adjusted(0, 1, -2, -2)
+            if self.entry_delegate.album_play_rect(rect).contains(event.position().toPoint()):
+                self.album_play.emit(entry.key)
+                event.accept()
+                return
         if entry and not self.cards and (entry.track or entry.kind == "history") and event.button() == Qt.MouseButton.LeftButton:
             rect = self.visualRect(index).adjusted(0, 1, -2, -2)
             favorite, menu = self.entry_delegate.action_rects(rect)
@@ -403,7 +848,12 @@ class EntryView(QListView):
                 else:
                     self.menu.emit(entry, event.globalPosition().toPoint())
                 return
-            if QRect(rect.x() + 9, rect.y() + 7, 45, 45).contains(point):
+            cover_hitbox = (
+                QRect(rect.x()+22, rect.y()+7, 54, 54)
+                if entry.kind == "history"
+                else QRect(rect.x()+9, rect.y()+7, 45, 45)
+            )
+            if cover_hitbox.contains(point):
                 self.setCurrentIndex(index)
                 self.opened.emit(entry)
                 return
@@ -417,11 +867,88 @@ class EntryView(QListView):
             self.menu.emit(entry, event.globalPos())
 
 
-class SectionHeader(QFrame):
+
+# LUNAR_FAVORITES_REFINEMENT
+
+def lunar_heart(painter, x, y, size, color):
+    painter.save()
+    painter.translate(x, y)
+    painter.scale(size / 100, size / 100)
+
+    heart = QPainterPath()
+    heart.moveTo(50, 88)
+    heart.cubicTo(36, 77, 5, 53, 5, 30)
+    heart.cubicTo(5, 2, 36, 0, 50, 22)
+    heart.cubicTo(64, 0, 95, 2, 95, 30)
+    heart.cubicTo(95, 53, 64, 77, 50, 88)
+    heart.closeSubpath()
+
+    painter.setPen(Qt.PenStyle.NoPen)
+    painter.setBrush(QColor(color))
+    painter.drawPath(heart)
+    painter.restore()
+
+
+def paint_favorite_orbit(painter, width, height):
+    size = min(height * .69, 154)
+    cx = width * .77
+    cy = height * .50
+
+    painter.save()
+    painter.setRenderHint(
+        QPainter.RenderHint.Antialiasing
+    )
+
+    painter.setBrush(Qt.BrushStyle.NoBrush)
+
+    for radius, alpha in (
+        (size*.53, 55),
+        (size*.65, 34),
+        (size*.78, 20),
+    ):
+        color = QColor(flow.ACCENT)
+        color.setAlpha(alpha)
+
+        painter.setPen(QPen(color, 1.2))
+        painter.drawEllipse(
+            QPointF(cx, cy), radius, radius
+        )
+
+    lunar_heart(
+        painter,
+        cx-size*.34,
+        cy-size*.32,
+        size*.68,
+        flow.ACCENT
+    )
+
+    for dx, dy, radius in (
+        (.46, -.39, 3.0),
+        (-.58, .30, 2.0),
+        (.22, .61, 1.5),
+    ):
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QColor("#c6a52e"))
+        painter.drawEllipse(
+            QPointF(cx+size*dx, cy+size*dy),
+            radius, radius
+        )
+
+    painter.restore()
+
+
+class SectionHeader(flow.LunarHero):
     def __init__(self, title, caption="", kind="tracks"):
-        super().__init__()
+        super().__init__(moon=False, ink_strength=0.30)
         self.kind = kind
         self.setObjectName("LunarLibraryHeader")
+        if kind == "favorites":
+            self.setMinimumHeight(218)
+
+        self._ink_strength = 0.30
+        self._moon = QPixmap(str(flow.MOON_PATH)) if kind in ("artists", "genres", "history") else QPixmap()
+        if kind in ("artists", "genres", "history"):
+            self.setMinimumHeight(148)
         self.row = QHBoxLayout(self)
         self.row.setContentsMargins(23, 16, 22, 16)
         self.row.setSpacing(18)
@@ -431,8 +958,10 @@ class SectionHeader(QFrame):
         copy = QVBoxLayout()
         copy.setSpacing(4)
         self.title = QLabel(title, objectName="LunarLibraryTitle")
+        _ui.bind(self.title, title)
         self.title.setWordWrap(True)
         self.caption = QLabel(caption, objectName="LunarLibraryCaption")
+        _ui.bind(self.caption, caption)
         self.caption.setWordWrap(True)
         copy.addWidget(self.title)
         copy.addWidget(self.caption)
@@ -441,24 +970,191 @@ class SectionHeader(QFrame):
         self.actions.setSpacing(8)
         self.row.addLayout(self.actions)
 
+        # LUNAR_TRACKS_REFINEMENT
+        if kind == "tracks":
+            self.setMinimumHeight(180)
+            self._ink_strength = 0.38
+            self._track_moon = QPixmap(str(flow.MOON_PATH))
+
+            self.title.setStyleSheet(
+                "font-size: 36px;"
+                "font-weight: 650;"
+                "background: transparent;"
+            )
+
+            eyebrow = QLabel("LUNAR LIBRARY")
+            eyebrow.setStyleSheet(
+                "color: #c6a52e;"
+                "font-size: 12px;"
+                "background: transparent;"
+            )
+
+            copy.insertWidget(0, eyebrow)
+            copy.setSpacing(7)
+
+            self.row.removeItem(self.actions)
+            copy.addLayout(self.actions)
+            self.actions.addStretch(1)
+
+        if kind == "albums":
+            self.setMinimumHeight(178)
+            self.title.setStyleSheet("font-size: 36px; font-weight: 650; background: transparent;")
+            eyebrow = QLabel("LUNAR COLLECTION")
+            eyebrow.setStyleSheet("color: #c6a52e; font-size: 12px; background: transparent;")
+            copy.insertWidget(0, eyebrow)
+            self.row.removeItem(self.actions)
+            copy.addLayout(self.actions)
+            self.actions.addStretch(1)
+
+        if kind == "favorites":
+            self.setMinimumHeight(218)
+
+            self.title.setStyleSheet(
+                "font-size: 38px; font-weight: 650;"
+                "background: transparent;"
+            )
+
+            self.caption.setStyleSheet(
+                "font-size: 16px; color: #b8b8c0;"
+                "background: transparent;"
+            )
+
+            eyebrow = QLabel("LUNAR COLLECTION")
+            eyebrow.setStyleSheet(
+                "color: #c6a52e; font-size: 12px;"
+                "font-weight: 600; background: transparent;"
+            )
+
+            copy.insertWidget(0, eyebrow)
+            copy.setSpacing(9)
+
+            self.row.removeItem(self.actions)
+            copy.addLayout(self.actions)
+            self.actions.addStretch(1)
+
+            self.row.addSpacing(185)
+
+            self._moon = QPixmap()
+            self._ink_strength = 0.42
+
+
     def set_art(self, pixmap):
         self.art.setPixmap(pixmap)
         self.art.setVisible(not pixmap.isNull())
 
     def paintEvent(self, event):
         super().paintEvent(event)
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        clip = QPainterPath()
-        clip.addRoundedRect(QRectF(self.rect()).adjusted(1, 1, -1, -1), flow.RADIUS["card"], flow.RADIUS["card"])
-        painter.setClipPath(clip)
-        flow.paint_wave(painter, self.width(), self.height(), ink_strength=0.25)
-        if self.kind in ("favorites", "playlist", "history", "genres"):
-            painter.setOpacity(0.20)
-            pattern = motif(self.kind, self.kind)
-            painter.drawPixmap(QRect(self.width() * 2 // 3, -6, self.width() // 3, self.height() + 12),
-                               pattern, pattern.rect())
-        painter.end()
+
+        if self.kind == "tracks" and self.width() >= 700:
+            painter = QPainter(self)
+
+            painter.setRenderHint(
+                QPainter.RenderHint.Antialiasing
+            )
+
+            painter.translate(
+                self.width() - 110,
+                self.height() / 2
+            )
+
+            painter.setPen(
+                QPen(QColor("#51472a"), 1)
+            )
+
+            painter.setBrush(QColor("#151518"))
+            painter.drawEllipse(QPointF(0, 0), 62, 62)
+
+            if not self._track_moon.isNull():
+                painter.drawPixmap(
+                    QRect(-48, -48, 96, 96),
+                    self._track_moon
+                )
+
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor(flow.ACCENT))
+
+            heights = (18, 36, 55, 40, 68, 48, 28, 40, 18)
+
+            for i, height in enumerate(heights):
+                painter.drawRoundedRect(
+                    QRectF(
+                        -36 + i * 9,
+                        -height / 2,
+                        4,
+                        height
+                    ),
+                    2,
+                    2
+                )
+
+            painter.end()
+
+        if getattr(self, "album_banner", False) and self.width() >= 720:
+            painter = QPainter(self)
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+            painter.translate(self.width()-110, self.height()/2)
+            painter.setPen(QPen(QColor("#c6a52e"), 1))
+            painter.setBrush(QColor("#19191d"))
+            painter.drawEllipse(QPointF(15,0), 57,57)
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            for radius in (48,39,30,21):
+                painter.setPen(QPen(QColor("#51472a"),1))
+                painter.drawEllipse(QPointF(15,0),radius,radius)
+            painter.setBrush(QColor(flow.ACCENT))
+            painter.drawEllipse(QPointF(15,0),12,12)
+            painter.rotate(-12)
+            painter.setBrush(QColor("#151518"))
+            painter.drawRoundedRect(QRectF(-85,-51,91,102),5,5)
+            moon = QPixmap(str(flow.MOON_PATH))
+            if not moon.isNull():
+                painter.drawPixmap(QRect(-73,-39,67,67), moon)
+            painter.end()
+
+        if self.kind == "playlist" and self.width() >= 700:
+            painter = QPainter(self)
+            painter.setRenderHint(
+                QPainter.RenderHint.Antialiasing
+            )
+
+            cx = self.width()*.72
+            cy = self.height()*.5
+            radius = min(54,self.height()*.34)
+
+            painter.setPen(QPen(QColor("#c6a52e"),1))
+            painter.setBrush(QColor("#19191d"))
+            painter.drawEllipse(
+                QPointF(cx,cy),radius,radius
+            )
+
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+
+            for ratio in (.8,.65,.5,.35):
+                painter.setPen(QPen(QColor("#51472a"),1))
+                painter.drawEllipse(
+                    QPointF(cx,cy),
+                    radius*ratio,radius*ratio
+                )
+
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor(flow.ACCENT))
+            painter.drawEllipse(
+                QPointF(cx,cy),radius*.24,radius*.24
+            )
+
+            painter.setBrush(QColor("#111114"))
+            painter.drawEllipse(
+                QPointF(cx,cy),3,3
+            )
+
+            painter.end()
+
+
+        if self.kind == "favorites" and self.width() >= 650:
+            painter = QPainter(self)
+            paint_favorite_orbit(
+                painter, self.width(), self.height()
+            )
+            painter.end()
 
 
 def section_layout(widget):

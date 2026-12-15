@@ -57,3 +57,20 @@ def write_json(path: Path, data: dict, *, indent: int | None = None) -> None:
 
 def save_settings(path: Path, data: dict) -> None:
     write_json(path, data, indent=2)
+
+# LUNAR_SETTINGS_CORE_10
+# Keep the original JSON storage implementation.
+from .preferences import (
+    defaults as preference_defaults,
+    normalize as normalize_preferences
+)
+
+DEFAULT_SETTINGS.update(preference_defaults())
+
+_load_settings_legacy = load_settings
+
+
+def load_settings(path):
+    return normalize_preferences(
+        _load_settings_legacy(path)
+    )

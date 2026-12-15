@@ -12,3 +12,18 @@
 - Тексты песен и сведения об аудиопотоке читай локально из фоновой задачи при открытом экране прослушивания. Привязывай результаты к пути текущей композиции и перематывай через действующий аудиоконтракт.
 - Сохраняй русские надписи интерфейса и оригинальные музыкальные метаданные. Переиспользуй фоновые сервисы, ограничивай количество живых виджетов и перерисовывай только область, где идёт анимация.
 - Запускай `python -m unittest discover -s tests` с отдельным профилем. Для визуальной проверки Windows используй скриншоты реального приложения с синтетическими данными.
+
+## Lunar Recap — Protected Easter Eggs
+
+- Preserve all approved author Easter eggs.
+- Never remove or materially change them without explicit owner approval.
+- Keep Windows and Android catalogs compatible.
+- Add new portraits through data-driven catalogs.
+- Preserve original artist metadata.
+- Never silently merge normal artist statistics.
+- Do not match ambiguous aliases without evidence.
+- Rank portraits using real listening time.
+- Navigation must remain locked until the scene is fully prepared and revealed.
+- Escape must remain available during transitions.
+- Respect reduced-motion settings.
+- Preserve the original Lunar Cat mascot.

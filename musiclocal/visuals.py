@@ -17,6 +17,7 @@ from PyQt6.QtWidgets import (
 )
 
 from .design import ACCENT, ACCENT_HOVER, BG, TEXT
+from .ui_language import tr as _ui_tr_324, set_text as _ui_set_324
 
 
 class ElidedLabel(QLabel):
@@ -402,7 +403,7 @@ class QueueComboBox(QComboBox):
         painter = QStylePainter(self)
         option = QStyleOptionComboBox()
         self.initStyleOption(option)
-        option.currentText = self._summary_text
+        option.currentText = _ui_tr_324(self._summary_text)
         painter.drawComplexControl(QStyle.ComplexControl.CC_ComboBox, option)
         painter.drawControl(QStyle.ControlElement.CE_ComboBoxLabel, option)
 
@@ -418,7 +419,7 @@ class TransportButton(QToolButton):
         self.setFixedSize(46, 46)
         self.setObjectName("PlayerTransportButton")
         self.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
-        self.setToolTip(tooltip)
+        _ui_set_324(self, "setToolTip", tooltip)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
 
     def paintEvent(self, event) -> None:
@@ -468,13 +469,13 @@ class PlayerModeButton(QToolButton):
         self.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setCheckable(mode == "shuffle")
-        self.setToolTip(
+        _ui_set_324(self, "setToolTip",
             "Случайный порядок" if mode == "shuffle" else "Повтор: выключен"
         )
 
     def set_repeat_mode(self, mode: int) -> None:
         self.repeat_mode = max(0, min(2, int(mode)))
-        self.setToolTip(
+        _ui_set_324(self, "setToolTip",
             {
                 0: "Повтор: выключен",
                 1: "Повтор: очередь",
@@ -584,7 +585,7 @@ class PlayerPlayButton(QToolButton):
         self.setObjectName("PlayerPlayButton")
         self.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
-        self.setToolTip("Воспроизведение / пауза")
+        _ui_set_324(self, "setToolTip", "Воспроизведение / пауза")
 
     def set_playing(self, playing: bool) -> None:
         playing = bool(playing)
@@ -1319,3 +1320,1332 @@ class YearlyRecapPage(QWidget):
             event.accept()
             return
         super().keyPressEvent(event)
+
+
+
+# Lunar Recap Experience 1.0
+class YearlyRecapPage(YearlyRecapPage):
+    def __init__(self, parent=None):
+        super().__init__(parent)
+
+        from .lunar_cat import CatIllustration
+
+        self.cat = CatIllustration(self.slide_card)
+        self.cat.setMaximumHeight(190)
+        self.slide_card.layout().insertWidget(2, self.cat)
+        self.cat.hide()
+
+        self._ready = False
+        self._slide_animation.finished.connect(self._unlock)
+
+        self.play_button = QPushButton("Включить подборку года")
+        self.play_button.setObjectName("GhostButton")
+        self.play_button.clicked.connect(
+            lambda: self.playback_requested.emit(self._data)
+        )
+        self.layout().insertWidget(
+            self.layout().count()-1, self.play_button
+        )
+        self.play_button.hide()
+
+        self.playback_note.setText(
+            "Музыка включается по желанию."
+        )
+
+        for label in (
+            self.slide_title,
+            self.slide_value,
+            self.slide_details,
+            self.slide_kicker
+        ):
+            label.setTextFormat(Qt.TextFormat.PlainText)
+
+    def _build_slides(self, data):
+        from .lunar_mix import labels
+        from .lunar_flow import MOON_PATH
+
+        e = data.get("extended")
+
+        if not e:
+            return super()._build_slides(data)
+
+        year = e["year"]
+
+        if not e["has_data"]:
+            return super()._build_slides({
+                "year": year,
+                "has_data": False
+            })
+
+        fmt = self._format_number
+        dur = self._duration_label
+        total = e["listened_ms"]
+
+        tracks = e["top_tracks"]
+        artists = e["top_artists"]
+        albums = e["top_albums"]
+
+        t = tracks[0] if tracks else {}
+        a = artists[0] if artists else {}
+        b = albums[0] if albums else {}
+
+        act = e["activity"]
+        disc = e["discoveries"]
+        portrait = e["portrait"]
+
+        def scene(title, value="", details="", **kw):
+            return dict(
+                title=title,
+                value=value,
+                details=details,
+                kicker=f"LUNAR RECAP · {year}",
+                **kw
+            )
+
+        def ranking(items, key):
+            return [
+                dict(
+                    title=x.get(key) or "Без названия",
+                    artist=x.get("artist", "") if key != "artist" else "",
+                    listened_ms=x["listened_ms"]
+                )
+                for x in items[:5]
+            ]
+
+        def peak(key):
+            item = act.get(key) or {}
+            return item.get("label", item.get("date", "—"))
+
+        minutes = total // 60000
+        days, rem = divmod(minutes, 1440)
+        hours, mins = divmod(rem, 60)
+
+        return [
+            scene(
+                "Твой музыкальный год",
+                str(year),
+                "История, которую написал ты",
+                cover_path=str(MOON_PATH)
+            ),
+            scene(
+                "Время, проведённое с музыкой",
+                fmt(minutes) + " минут",
+                f"{days} д · {hours} ч · {mins} мин\n"
+                f"{fmt(e['sessions'])} сессий · "
+                f"{dur(e['average_active_day_ms'])} за активный день",
+                counter=minutes
+            ),
+            scene(
+                "Твоя музыкальная вселенная",
+                fmt(e["unique_tracks"]) + " композиций",
+                f"{fmt(e['unique_artists'])} исполнителей · "
+                f"{fmt(e['unique_albums'])} альбомов"
+            ),
+            scene(
+                "Композиция года",
+                t.get("track_name", "—"),
+                f"{t.get('artist', '')} · "
+                f"{dur(t.get('listened_ms', 0))} · "
+                f"{t.get('sessions', 0)} сессий",
+                cover_path=t.get("cover_path", "")
+            ),
+            scene(
+                "Топ-5 композиций",
+                tracks=ranking(tracks, "track_name")
+            ),
+            scene(
+                "Исполнитель года",
+                a.get("artist", "—"),
+                f"{dur(a.get('listened_ms', 0))} · "
+                f"{a.get('tracks', 0)} композиций\n"
+                f"{(a.get('top_track') or {}).get('track_name', '')}"
+            ),
+            scene(
+                "Топ-5 исполнителей",
+                tracks=ranking(artists, "artist")
+            ),
+            scene(
+                "Альбом года",
+                b.get("album", "—"),
+                f"{b.get('artist', '')} · "
+                f"{dur(b.get('listened_ms', 0))}",
+                cover_path=b.get("cover_path", ""),
+                tracks=ranking(albums[1:], "album")
+            ),
+            scene(
+                "Созвездие жанров",
+                labels().get(e["genres"][0]["id"], "Разное")
+                if e["genres"] else "—",
+                tracks=[
+                    dict(
+                        title=labels().get(x["id"], x["id"])
+                        + f" · {x['share']:.0%}",
+                        listened_ms=x["listened_ms"]
+                    )
+                    for x in e["genres"][:5]
+                ]
+            ),
+            scene(
+                "Ритм твоего года",
+                peak("top_month"),
+                f"{peak('top_weekday')} · {peak('top_day_period')}\n"
+                f"Самый музыкальный день: {peak('top_day')}\n"
+                "По времени начала сессий",
+                tracks=[
+                    dict(
+                        title=x["label"],
+                        listened_ms=x["listened_ms"]
+                    )
+                    for x in sorted(
+                        act["months"],
+                        key=lambda x: -x["listened_ms"]
+                    )[:3]
+                    if x["listened_ms"]
+                ]
+            ),
+            scene(
+                "Музыкальные открытия",
+                fmt(disc["tracks"]) + " композиций",
+                f"{disc['artists']} исполнителей впервые "
+                "в сохранённой истории\n"
+                f"{(disc.get('top_artist') or {}).get('artist', '')}"
+            ),
+            scene(
+                "Твой музыкальный портрет",
+                portrait["title"],
+                portrait["message"],
+                cat=True
+            ),
+            scene(
+                "До встречи на Луне!",
+                dur(total),
+                "Мяу! Спасибо, что разделил этот год со мной. "
+                "Услышимся в следующем!",
+                cat=True
+            )
+        ]
+
+    def set_loading(self):
+        super().set_loading()
+
+        if hasattr(self, "cat"):
+            self._slide_animation.stop()
+            self._ready = False
+            self._slides = []
+            self.cat.hide()
+            self.play_button.hide()
+            self._slide_effect.setOpacity(1.)
+
+    def set_data(self, data):
+        self._data = dict(data or {})
+        self._slides = self._build_slides(self._data)
+        self._slide_index = 0
+
+        self.playback_note.setText(
+            "Музыка включается по желанию."
+        )
+        self._render_slide()
+
+    def _render_slide(self, *, animate=True):
+        self._ready = False
+        self._slide_animation.stop()
+
+        super()._render_slide(animate=False)
+
+        if not self._slides:
+            return
+
+        slide = self._slides[self._slide_index]
+
+        self.cat.variant = "recap"
+        self.cat.setVisible(bool(slide.get("cat")))
+
+        self.previous_button.hide()
+        self.next_button.hide()
+        self.play_button.hide()
+        self.year_combo.setEnabled(False)
+
+        self.next_button.setText(
+            "Сначала"
+            if self._slide_index == len(self._slides)-1
+            else "Дальше →"
+        )
+
+        mode = getattr(self.window(), "_lunar_motion", "full")
+
+        duration = (
+            4200 if animate and mode == "full"
+            else 180 if animate and mode == "reduced"
+            else 0
+        )
+
+        self._slide_animation.setDuration(duration)
+        self._slide_animation.setStartValue(0.)
+        self._slide_animation.setEndValue(1.)
+        self._slide_animation.start()
+
+    def _unlock(self):
+        self._ready = True
+
+        self.previous_button.setVisible(self._slide_index > 0)
+        self.previous_button.setEnabled(self._slide_index > 0)
+
+        self.next_button.show()
+        self.next_button.setEnabled(bool(self._slides))
+
+        self.year_combo.setEnabled(True)
+        self.play_button.setVisible(
+            bool(self._data.get("has_data"))
+        )
+
+    def next_slide(self):
+        if not self._ready or not self._slides:
+            return
+
+        self._slide_index = (
+            self._slide_index + 1
+        ) % len(self._slides)
+
+        self._render_slide()
+
+    def previous_slide(self):
+        if self._ready and self._slide_index > 0:
+            super().previous_slide()
+
+    def hideEvent(self, event):
+        self._slide_animation.stop()
+        super().hideEvent(event)
+
+    def showEvent(self, event):
+        super().showEvent(event)
+
+        if self._slides and not self._ready:
+            self._render_slide()
+
+
+
+# LUNAR_RECAP_EXPERIENCE_11
+
+from PyQt6.QtCore import (
+    QVariantAnimation as _RecapAnimation,
+    QRectF as _RecapRect,
+    Qt as _RecapQt,
+    QTimer as _RecapTimer,
+)
+from PyQt6.QtGui import (
+    QPainter as _RecapPainter,
+    QPixmap as _RecapPixmap,
+    QColor as _RecapColor,
+)
+from PyQt6.QtWidgets import (
+    QWidget as _RecapWidget,
+    QGraphicsOpacityEffect as _RecapOpacity,
+    QLabel as _RecapLabel,
+)
+
+
+def _recap_ease(value):
+    value = max(0.0, min(1.0, float(value)))
+    return value * value * (3.0 - 2.0 * value)
+
+
+class _LunarRecapWipe(_RecapWidget):
+
+    def __init__(self, parent):
+        super().__init__(parent)
+
+        from .lunar_flow import MOON_PATH
+
+        self.moon = _RecapPixmap(str(MOON_PATH))
+        self.before = _RecapPixmap()
+        self.after = _RecapPixmap()
+        self.cat_image = _RecapPixmap()
+        self.progress = 0.0
+        self.direction = 1
+
+        self.setAttribute(
+            _RecapQt.WidgetAttribute.WA_TransparentForMouseEvents
+        )
+
+        self.hide()
+
+    def paintEvent(self, event):
+        p = _RecapPainter(self)
+
+        p.setRenderHint(
+            _RecapPainter.RenderHint.Antialiasing
+        )
+        p.setRenderHint(
+            _RecapPainter.RenderHint.SmoothPixmapTransform
+        )
+
+        w = self.width()
+        h = self.height()
+        t = _recap_ease(self.progress)
+
+        bounds = _RecapRect(0, 0, w, h)
+
+        p.fillRect(bounds, _RecapColor("#111114"))
+
+        if not self.before.isNull():
+            p.drawPixmap(
+                bounds,
+                self.before,
+                _RecapRect(self.before.rect())
+            )
+
+        edge = w * (1.0 - t) if self.direction > 0 else w * t
+
+        p.save()
+
+        if self.direction > 0:
+            p.setClipRect(_RecapRect(edge, 0, w-edge, h))
+        else:
+            p.setClipRect(_RecapRect(0, 0, edge, h))
+
+        p.fillRect(bounds, _RecapColor("#111114"))
+
+        if not self.after.isNull():
+            p.drawPixmap(
+                bounds,
+                self.after,
+                _RecapRect(self.after.rect())
+            )
+
+        p.restore()
+
+        if not self.moon.isNull():
+            size = h * 1.04
+
+            x = (
+                w + size / 2 - (w + size) * t
+                if self.direction > 0
+                else -size / 2 + (w + size) * t
+            )
+
+            p.save()
+            p.translate(x, h / 2)
+            p.rotate(-self.direction * 360.0 * t)
+
+            target = _RecapRect(
+                -size/2, -size/2, size, size
+            )
+
+            p.drawPixmap(
+                target,
+                self.moon,
+                _RecapRect(self.moon.rect())
+            )
+
+            p.restore()
+
+        if not self.cat_image.isNull():
+            size = min(h * .23, 150)
+            offset = size * 1.3
+            x = edge + offset if self.direction > 0 else edge-offset
+            bounce = abs(__import__("math").sin(t * 34)) * 9
+
+            p.drawPixmap(
+                _RecapRect(
+                    x-size/2,
+                    h-size-18-bounce,
+                    size,
+                    size
+                ),
+                self.cat_image,
+                _RecapRect(self.cat_image.rect())
+            )
+
+        p.end()
+
+
+class YearlyRecapPage(YearlyRecapPage):
+
+    def __init__(self, parent=None):
+        self._recap11_initialized = False
+        super().__init__(parent)
+
+        self._recap11_initialized = True
+        self._recap11_busy = False
+        self._recap11_effects = {}
+        self._recap11_images = []
+        self._recap11_text = []
+        self._recap11_controls = []
+
+        self._slide_animation.stop()
+
+        # Remove the old whole-card opacity effect.
+        self.slide_card.setGraphicsEffect(None)
+
+        # The previous renderer still expects this attribute.
+        # Keep a detached compatibility effect.
+        self._slide_effect = _RecapOpacity(self)
+        self._slide_effect.setOpacity(1.0)
+
+        self._recap11_intro = _RecapAnimation(self)
+        self._recap11_intro.valueChanged.connect(
+            self._recap11_intro_frame
+        )
+        self._recap11_intro.finished.connect(
+            self._recap11_finish
+        )
+
+        self._recap11_transition = _RecapAnimation(self)
+        self._recap11_transition.valueChanged.connect(
+            self._recap11_wipe_frame
+        )
+        self._recap11_transition.finished.connect(
+            self._recap11_wipe_finished
+        )
+
+        self._recap11_wipe = _LunarRecapWipe(self)
+
+        self._recap11_symbol = _RecapLabel()
+        self._recap11_symbol.setAlignment(
+            _RecapQt.AlignmentFlag.AlignCenter
+        )
+        self._recap11_symbol.setFixedHeight(94)
+        self._recap11_symbol.hide()
+
+        self.slide_card.layout().insertWidget(
+            0, self._recap11_symbol
+        )
+
+        self._recap11_original_moon = self._recap11_wipe.moon
+
+        if self._recap11_original_moon.isNull():
+            raise RuntimeError("Original Lunar moon asset not found")
+
+    def _recap11_mode(self):
+        return getattr(self.window(), "_lunar_motion", "full")
+
+    def _recap11_opacity(self, widget, value):
+        effect = widget.graphicsEffect()
+
+        if not isinstance(effect, _RecapOpacity):
+            effect = _RecapOpacity(widget)
+            widget.setGraphicsEffect(effect)
+
+        effect.setOpacity(max(0.0, min(1.0, value)))
+
+    def _recap11_stop(self):
+        if not self._recap11_initialized:
+            return
+
+        self._recap11_intro.stop()
+        self._recap11_transition.stop()
+        self._recap11_wipe.hide()
+        self._recap11_busy = False
+
+        for widget in (
+            self._recap11_images
+            + self._recap11_text
+            + self._recap11_controls
+        ):
+            try:
+                self._recap11_opacity(widget, 1.0)
+            except RuntimeError:
+                pass
+
+        self._recap11_images = []
+        self._recap11_text = []
+        self._recap11_controls = []
+
+    def _recap11_prepare(self):
+        self._recap11_stop()
+        self._slide_animation.stop()
+
+        # Render through Experience 1.0, but without its fade.
+        super()._render_slide(animate=False)
+        self._slide_animation.stop()
+
+        if not self._slides:
+            return False
+
+        self._ready = False
+        self._recap11_busy = True
+
+        self._recap11_symbol.hide()
+
+        images = []
+
+        if not self.cover.isHidden():
+            images.append(self.cover)
+
+        if not self.cat.isHidden():
+            images.append(self.cat)
+
+        if not images:
+            moon = self._recap11_original_moon.scaled(
+                88, 88,
+                _RecapQt.AspectRatioMode.KeepAspectRatio,
+                _RecapQt.TransformationMode.SmoothTransformation
+            )
+
+            self._recap11_symbol.setPixmap(moon)
+            self._recap11_symbol.show()
+            images.append(self._recap11_symbol)
+
+        self._recap11_images = images
+
+        self._recap11_text = [
+            widget for widget in (
+                self.slide_kicker,
+                self.slide_title,
+                self.slide_value,
+                self.slide_details,
+                self.tracks_frame
+            )
+            if not widget.isHidden()
+        ]
+
+        self._recap11_controls = [
+            self.previous_button,
+            self.next_button,
+            self.play_button
+        ]
+
+        self.previous_button.setVisible(self._slide_index > 0)
+        self.next_button.show()
+        self.play_button.setVisible(
+            bool(self._data.get("has_data"))
+        )
+
+        for widget in self._recap11_controls:
+            widget.setEnabled(False)
+            self._recap11_opacity(widget, 0.0)
+
+        self.year_combo.setEnabled(False)
+
+        for widget in self._recap11_images + self._recap11_text:
+            self._recap11_opacity(widget, 0.0)
+
+        self.slide_card.layout().activate()
+        self.layout().activate()
+
+        return True
+
+    def _recap11_intro_frame(self, value):
+        t = float(value)
+
+        image_alpha = _recap_ease(t / 2000.0)
+
+        for widget in self._recap11_images:
+            self._recap11_opacity(widget, image_alpha)
+
+        # Stagger the text instead of fading the entire card.
+        count = max(1, len(self._recap11_text))
+
+        for index, widget in enumerate(self._recap11_text):
+            delay = 2000.0 + index * (1000.0 / count)
+
+            alpha = _recap_ease(
+                (t-delay) / (4000.0-delay)
+            )
+
+            self._recap11_opacity(widget, alpha)
+
+        controls_alpha = _recap_ease(
+            (t-5000.0) / 300.0
+        )
+
+        for widget in self._recap11_controls:
+            self._recap11_opacity(widget, controls_alpha)
+
+    def _recap11_start_intro(self):
+        mode = self._recap11_mode()
+
+        duration = (
+            5300 if mode == "full"
+            else 450 if mode == "reduced"
+            else 0
+        )
+
+        if duration == 0:
+            self._recap11_intro_frame(5300)
+            self._recap11_finish()
+            return
+
+        self._recap11_intro.setStartValue(0.0)
+        self._recap11_intro.setEndValue(5300.0)
+        self._recap11_intro.setDuration(duration)
+        self._recap11_intro.start()
+
+    def _recap11_finish(self):
+        if not self._recap11_initialized:
+            return
+
+        self._recap11_intro_frame(5300)
+        self._recap11_busy = False
+
+        super()._unlock()
+
+        self.play_button.setEnabled(True)
+
+    def _unlock(self):
+        # Ignore the old animation's completion signal.
+        if not self._recap11_initialized:
+            return
+
+        if not self._recap11_busy:
+            super()._unlock()
+
+    def _render_slide(self, *, animate=True):
+        if not self._recap11_initialized:
+            return super()._render_slide(animate=animate)
+
+        if not self._recap11_prepare():
+            return
+
+        if animate:
+            self._recap11_start_intro()
+        else:
+            self._recap11_finish()
+
+    def _recap11_wipe_frame(self, value):
+        self._recap11_wipe.progress = float(value)
+        self._recap11_wipe.update()
+
+    def _recap11_wipe_finished(self):
+        self._recap11_wipe.hide()
+        self._recap11_wipe.before = _RecapPixmap()
+        self._recap11_wipe.after = _RecapPixmap()
+        self._recap11_wipe.cat_image = _RecapPixmap()
+        self._recap11_start_intro()
+
+    def _recap11_navigate(self, direction):
+        if (
+            self._recap11_busy
+            or not self._ready
+            or not self._slides
+        ):
+            return
+
+        total = len(self._slides)
+        destination = self._slide_index + direction
+
+        if destination < 0:
+            return
+
+        destination %= total
+
+        mode = self._recap11_mode()
+
+        if mode != "full":
+            self._slide_index = destination
+            self._render_slide()
+            return
+
+        self._recap11_wipe.hide()
+
+        before = self.grab()
+
+        self._slide_index = destination
+
+        if not self._recap11_prepare():
+            return
+
+        after = self.grab()
+
+        wipe = self._recap11_wipe
+
+        wipe.setGeometry(self.rect())
+        wipe.before = before
+        wipe.after = after
+        wipe.direction = direction
+        wipe.progress = 0.0
+
+        wipe.cat_image = _RecapPixmap()
+
+        # Only the portrait and closing scenes.
+        if total == 13 and destination in (11, 12):
+            if not self.cat.isHidden():
+                self._recap11_opacity(self.cat, 1.0)
+                wipe.cat_image = self.cat.grab()
+                self._recap11_opacity(self.cat, 0.0)
+
+        wipe.show()
+        wipe.raise_()
+
+        self._recap11_transition.setStartValue(0.0)
+        self._recap11_transition.setEndValue(1.0)
+        self._recap11_transition.setDuration(1800)
+        self._recap11_transition.start()
+
+    def next_slide(self):
+        self._recap11_navigate(1)
+
+    def previous_slide(self):
+        self._recap11_navigate(-1)
+
+    def set_loading(self):
+        if self._recap11_initialized:
+            self._recap11_stop()
+            self._recap11_symbol.hide()
+            self.year_combo.setEnabled(True)
+
+        super().set_loading()
+
+    def hideEvent(self, event):
+        if self._recap11_initialized:
+            self._recap11_stop()
+            self._ready = False
+
+        super().hideEvent(event)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+
+        if self._recap11_initialized:
+            self._recap11_wipe.setGeometry(self.rect())
+
+
+
+# LUNAR_RECAP_FINAL_10
+
+import math as _rf_math
+import re as _rf_re
+
+from PyQt6.QtCore import (
+    Qt as _RFQt,
+    QPointF as _RFPoint,
+    QRectF as _RFRect
+)
+
+from PyQt6.QtGui import (
+    QColor as _RFColor,
+    QPainter as _RFPainter,
+    QPainterPath as _RFPath,
+    QPen as _RFPen,
+    QPixmap as _RFPixmap
+)
+
+from PyQt6.QtWidgets import (
+    QWidget as _RFWidget,
+    QLabel as _RFLabel,
+    QSizePolicy as _RFSizePolicy
+)
+
+
+def _rf_crescent(size=768):
+    """Clean transparent vector crescent."""
+
+    image = _RFPixmap(size, size)
+    image.fill(_RFQt.GlobalColor.transparent)
+
+    p = _RFPainter(image)
+
+    p.setRenderHint(
+        _RFPainter.RenderHint.Antialiasing
+    )
+
+    p.scale(size/200, size/200)
+
+    outer = _RFPath()
+    outer.addEllipse(_RFRect(6, 6, 188, 188))
+
+    inner = _RFPath()
+    inner.addEllipse(_RFRect(57, -12, 169, 169))
+
+    p.setPen(_RFQt.PenStyle.NoPen)
+    p.setBrush(_RFColor("#d4b52c"))
+
+    p.drawPath(outer.subtracted(inner))
+    p.end()
+
+    return image
+
+
+def _rf_star(p, x, y, radius):
+    path = _RFPath()
+
+    for i in range(8):
+        angle = i*_rf_math.pi/4
+        r = radius if i % 2 == 0 else radius*.23
+
+        point = _RFPoint(
+            x+_rf_math.cos(angle)*r,
+            y+_rf_math.sin(angle)*r
+        )
+
+        if i == 0:
+            path.moveTo(point)
+        else:
+            path.lineTo(point)
+
+    path.closeSubpath()
+    p.drawPath(path)
+
+
+class _RecapFinalChart(_RFWidget):
+    """Animated visual summaries using actual recap data."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+
+        self.kind = ""
+        self.items = []
+        self.progress = 0.0
+
+        self.setMinimumHeight(155)
+        self.setMaximumHeight(190)
+
+        self.setSizePolicy(
+            _RFSizePolicy.Policy.Expanding,
+            _RFSizePolicy.Policy.Preferred
+        )
+
+        self.setAttribute(
+            _RFQt.WidgetAttribute.WA_TransparentForMouseEvents
+        )
+
+        self.hide()
+
+    def configure(self, kind, items):
+        self.kind = kind
+        self.items = list(items)
+        self.progress = 0.0
+
+        self.setVisible(bool(self.items))
+        self.update()
+
+    def paintEvent(self, event):
+        if not self.items:
+            return
+
+        p = _RFPainter(self)
+
+        p.setRenderHint(
+            _RFPainter.RenderHint.Antialiasing
+        )
+
+        w = self.width()
+        h = self.height()
+
+        progress = max(
+            0.0, min(1.0, self.progress)
+        )
+
+        gold = _RFColor("#d4b52c")
+        muted = _RFColor("#b8b8c0")
+
+        if self.kind == "genres":
+            self._genres(
+                p, w, h, progress, gold, muted
+            )
+
+        elif self.kind == "months":
+            self._months(
+                p, w, h, progress, gold, muted
+            )
+
+        p.end()
+
+    def _genres(self, p, w, h, progress, gold, muted):
+        items = self.items[:5]
+
+        if not items:
+            return
+
+        spacing = w/(len(items)+1)
+
+        positions = []
+
+        for i, item in enumerate(items):
+            x = spacing*(i+1)
+
+            y = h*.43 + (
+                _rf_math.sin(i*1.7)*h*.13
+            )
+
+            positions.append((x, y))
+
+        # Connect the genre stars as a constellation.
+        p.setOpacity(.25*progress)
+        p.setPen(_RFPen(gold, 1))
+
+        for a, b in zip(
+            positions, positions[1:]
+        ):
+            p.drawLine(
+                _RFPoint(*a), _RFPoint(*b)
+            )
+
+        for i, item in enumerate(items):
+            x, y = positions[i]
+
+            local = _recap_ease(
+                progress*1.7-i*.12
+            )
+
+            share = max(
+                0.0, min(1.0, item["share"])
+            )
+
+            radius = 5+share*25
+
+            p.setOpacity(local*.16)
+            p.setPen(_RFQt.PenStyle.NoPen)
+            p.setBrush(gold)
+
+            p.drawEllipse(
+                _RFPoint(x, y),
+                radius*1.8,
+                radius*1.8
+            )
+
+            p.setOpacity(local)
+            p.setBrush(gold)
+
+            _rf_star(
+                p, x, y, radius*local
+            )
+
+            p.setPen(gold)
+
+            p.drawText(
+                _RFRect(x-spacing/2, y+radius+7, spacing, 22),
+                int(_RFQt.AlignmentFlag.AlignCenter),
+                f"{share:.0%}"
+            )
+
+            p.setPen(muted)
+
+            p.drawText(
+                _RFRect(x-spacing/2, y+radius+29, spacing, 22),
+                int(_RFQt.AlignmentFlag.AlignCenter),
+                item["label"]
+            )
+
+    def _months(self, p, w, h, progress, gold, muted):
+        items = self.items[:12]
+
+        maximum = max(
+            1,
+            max(
+                x["listened_ms"]
+                for x in items
+            )
+        )
+
+        left = 20
+        available = max(1, w-40)
+        step = available/len(items)
+
+        baseline = h-29
+        chart_height = h-54
+
+        p.setOpacity(.22)
+        p.setPen(_RFPen(gold, 1))
+
+        p.drawLine(
+            _RFPoint(left, baseline),
+            _RFPoint(w-left, baseline)
+        )
+
+        for i, item in enumerate(items):
+            local = _recap_ease(
+                progress*1.6-i*.045
+            )
+
+            value = (
+                item["listened_ms"]/maximum
+            )
+
+            height = chart_height*value*local
+
+            x = left+i*step
+            bar_width = min(24, step*.55)
+
+            p.setOpacity(.85)
+            p.setPen(_RFQt.PenStyle.NoPen)
+            p.setBrush(gold)
+
+            if height > 0:
+                p.drawRoundedRect(
+                    _RFRect(
+                        x+(step-bar_width)/2,
+                        baseline-height,
+                        bar_width,
+                        height
+                    ),
+                    3, 3
+                )
+
+            p.setOpacity(local)
+            p.setPen(muted)
+
+            p.drawText(
+                _RFRect(x, baseline+4, step, 20),
+                int(_RFQt.AlignmentFlag.AlignCenter),
+                item["label"][:3]
+            )
+
+
+class YearlyRecapPage(YearlyRecapPage):
+
+    def __init__(self, parent=None):
+        self._rf_initialized = False
+
+        super().__init__(parent)
+
+        self._rf_moon = _rf_crescent()
+
+        # Replace the square PNG only inside the recap.
+        # The application's original brand asset is unchanged.
+        self._recap11_wipe.moon = self._rf_moon
+        self._recap11_original_moon = self._rf_moon
+
+        self._rf_chart = _RecapFinalChart(
+            self.slide_card
+        )
+
+        layout = self.slide_card.layout()
+
+        index = layout.indexOf(self.tracks_frame)
+
+        if index < 0:
+            index = layout.count()
+
+        layout.insertWidget(index, self._rf_chart)
+
+        self._rf_rows = []
+        self._rf_pixmaps = {}
+        self._rf_sizes = {}
+        self._rf_value = ""
+        self._rf_counter = None
+
+        self._rf_initialized = True
+
+    def _rf_reset_images(self):
+        for widget, pixmap in getattr(
+            self, "_rf_pixmaps", {}
+        ).items():
+            try:
+                widget.setPixmap(pixmap)
+            except RuntimeError:
+                pass
+
+        self._rf_pixmaps = {}
+        self._rf_sizes = {}
+
+    def _recap11_prepare(self):
+        if not self._rf_initialized:
+            return super()._recap11_prepare()
+
+        self._rf_reset_images()
+        self._rf_chart.hide()
+        self._rf_rows = []
+
+        if not super()._recap11_prepare():
+            return False
+
+        slide = self._slides[self._slide_index]
+
+        self._rf_value = self.slide_value.text()
+        self._rf_counter = slide.get("counter")
+
+        # Animate simple numeric statistics as counters.
+        if self._rf_counter is None:
+            match = _rf_re.match(
+                r"^([\d\s\u00a0\u202f]+)(\s+\D.*)$",
+                self._rf_value
+            )
+
+            if match:
+                digits = "".join(
+                    c for c in match.group(1)
+                    if c.isdigit()
+                )
+
+                if digits:
+                    self._rf_counter = int(digits)
+
+        if (
+            len(self._slides) == 13
+            and self._slide_index == 0
+        ):
+            moon = self._rf_moon.scaled(
+                184, 184,
+                _RFQt.AspectRatioMode.KeepAspectRatio,
+                _RFQt.TransformationMode.SmoothTransformation
+            )
+
+            self.cover.setPixmap(moon)
+
+        for widget in self._recap11_images:
+            if isinstance(widget, _RFLabel):
+                pixmap = widget.pixmap()
+
+                if pixmap is not None and not pixmap.isNull():
+                    self._rf_pixmaps[widget] = _RFPixmap(
+                        pixmap
+                    )
+
+                    self._rf_sizes[widget] = (
+                        pixmap.width(),
+                        pixmap.height()
+                    )
+
+        # Animate individual ranking rows.
+        rows = self.tracks_frame.layout()
+
+        if rows is not None:
+            for i in range(rows.count()):
+                widget = rows.itemAt(i).widget()
+
+                if widget is not None:
+                    self._rf_rows.append(widget)
+                    self._recap11_opacity(widget, 0.0)
+
+        extended = self._data.get("extended") or {}
+
+        if len(self._slides) == 13 and extended:
+            if self._slide_index == 8:
+                from .lunar_mix import labels
+
+                names = labels()
+
+                self._rf_chart.configure(
+                    "genres",
+                    [
+                        {
+                            "label": names.get(
+                                x["id"], x["id"]
+                            ),
+                            "share": x["share"]
+                        }
+                        for x in extended.get(
+                            "genres", []
+                        )[:5]
+                    ]
+                )
+
+            elif self._slide_index == 9:
+                activity = extended.get(
+                    "activity", {}
+                )
+
+                self._rf_chart.configure(
+                    "months",
+                    activity.get("months", [])
+                )
+
+        self.slide_card.layout().activate()
+
+        return True
+
+    def _recap11_intro_frame(self, value):
+        super()._recap11_intro_frame(value)
+
+        if not self._rf_initialized:
+            return
+
+        t = float(value)
+
+        mode = self._recap11_mode()
+
+        image_progress = _recap_ease(
+            t/2000.0
+        )
+
+        # Scale the pixmap inside its existing label.
+        # Do not resize the layout or cause text jumps.
+        if mode == "full":
+            factor = .72+.28*image_progress
+        else:
+            factor = 1.0
+
+        for widget, pixmap in self._rf_pixmaps.items():
+            width, height = self._rf_sizes[widget]
+
+            if factor >= .999:
+                widget.setPixmap(pixmap)
+
+            else:
+                widget.setPixmap(
+                    pixmap.scaled(
+                        max(1, int(width*factor)),
+                        max(1, int(height*factor)),
+                        _RFQt.AspectRatioMode.KeepAspectRatio,
+                        _RFQt.TransformationMode.SmoothTransformation
+                    )
+                )
+
+        # Numeric counters finish before controls appear.
+        if self._rf_counter is not None:
+            progress = _recap_ease(
+                (t-2450)/1550
+            )
+
+            if progress >= 1.0:
+                self.slide_value.setText(
+                    self._rf_value
+                )
+
+            else:
+                value = round(
+                    self._rf_counter*progress
+                )
+
+                text = _rf_re.sub(
+                    r"^[\d\s\u00a0\u202f]+",
+                    self._format_number(value)+" ",
+                    self._rf_value,
+                    count=1
+                )
+
+                self.slide_value.setText(text)
+
+        # Ranking rows appear in order.
+        for i, widget in enumerate(self._rf_rows):
+            alpha = _recap_ease(
+                (t-2750-i*180)/450
+            )
+
+            self._recap11_opacity(
+                widget, alpha
+            )
+
+        if not self._rf_chart.isHidden():
+            self._rf_chart.progress = _recap_ease(
+                (t-2200)/1800
+            )
+
+            self._rf_chart.update()
+
+    def _recap11_finish(self):
+        super()._recap11_finish()
+
+        if not self._rf_initialized:
+            return
+
+        self._rf_reset_images()
+
+        if self._rf_counter is not None:
+            self.slide_value.setText(
+                self._rf_value
+            )
+
+        for widget in self._rf_rows:
+            self._recap11_opacity(widget, 1.0)
+
+        self._rf_chart.progress = 1.0
+        self._rf_chart.update()
+
+    def set_loading(self):
+        if self._rf_initialized:
+            self._rf_reset_images()
+            self._rf_chart.hide()
+            self._rf_rows = []
+            self._rf_counter = None
+
+        super().set_loading()
+
+# LUNAR_CINEMATIC_INTEGRATION_50
+# Preserve the legacy implementation for rollback.
+LegacyYearlyRecapPage = YearlyRecapPage
+
+from .recap_cinematic.page import (
+    YearlyRecapPage as YearlyRecapPage
+)

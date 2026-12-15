@@ -78,3 +78,5 @@ logs/
 # Generated locally
 /local_music_moon.ico
 /.serena/
+
+/ui-backups/

@@ -1,4 +1,5 @@
 """Windows components for the Lunar Flow home prototype."""
+from . import ui_language as _ui
 
 import math
 import time
@@ -160,6 +161,11 @@ class LunarHero(QFrame):
         self.update()
 
     def sync_timer(self):
+        from .visual_preferences import enabled
+        if not enabled(self, "lunar_waves"):
+            self._timer.stop()
+            self._pulses.clear()
+            return
         active = self.isVisible() and not self.window().isMinimized() and (
             self._motion == "full" or bool(self._pulses)
         )
@@ -193,7 +199,8 @@ class LunarHero(QFrame):
         super().hideEvent(event)
 
     def pulse(self, position):
-        if self._motion != "off":
+        from .visual_preferences import enabled
+        if self._motion != "off" and enabled(self, "lunar_waves") and enabled(self, "lunar_touch_effects"):
             self._pulses.append((position.x(), position.y(), time.monotonic()))
             self.sync_timer()
             self.update()
@@ -226,6 +233,9 @@ class LunarHero(QFrame):
         painter.end()
 
     def paint_ambient(self, painter, w, h):
+        from .visual_preferences import enabled
+        if not enabled(self, "lunar_waves"):
+            return
         now = time.monotonic()
         phase = (now - WAVE_EPOCH) * .32 if self._motion == "full" else 0
         spread = .45 if self._motion == "reduced" else 1
@@ -278,12 +288,14 @@ def paint_wave(painter, w, h, *, phase=0, ink_strength=1, mix_gain=0, pulses=(),
 
 
 def label(text, name):
-    widget = QLabel(text)
+    widget = _ui.bind(QLabel(text), text)
     widget.setObjectName(name)
     return widget
 
 
 def track_count(count):
+    if _ui._language == "en":
+        return f"{count:,} {'track' if count == 1 else 'tracks'}"
     last = count % 10
     word = "треков"
     if not 11 <= count % 100 <= 14:
@@ -382,7 +394,7 @@ class LunarOverview(QWidget):
         self._mix_genres.setSpacing(SPACE["small"])
         root.addWidget(self._mix_strip, alignment=Qt.AlignmentFlag.AlignHCenter)
         self._mix_strip.hide()
-        self.set_mix_playing(self.resume.text() == "Пауза")
+        self.set_mix_playing(self.resume.text() == _ui.tr("Пауза"))
 
         grid = QGridLayout()
         grid.setHorizontalSpacing(SPACE["large"])
@@ -422,14 +434,19 @@ class LunarOverview(QWidget):
             ("Итоги года", "yearly", self.recap_requested),
         ):
             actions.addWidget(self._button(title, key, signal, "LunarShortcut"))
-        actions.addStretch()
+        # LUNAR_CAT_LIVE_10
+        from .lunar_cat_live import LiveLunarCat
+
+        self.live_cat = LiveLunarCat(self, recent_box)
+
+        actions.addWidget(self.live_cat, 1)
         grid.addLayout(actions, 1, 1)
         self.set_track(None)
         self.set_recent([])
 
     @staticmethod
     def _button(title, key, signal, style):
-        button = QPushButton(icon(key), title)
+        button = _ui.bind(QPushButton(icon(key), title), title)
         button.setObjectName(style)
         button.setCursor(Qt.CursorShape.PointingHandCursor)
         button.setIconSize(QSize(22, 22))
@@ -451,7 +468,7 @@ class LunarOverview(QWidget):
                 self._mix_buttons.pop(key).deleteLater()
         for key, name in lunar_mix.labels().items():
             if key in counts and key not in self._mix_buttons:
-                button = QPushButton(name)
+                button = _ui.bind(QPushButton(name), name)
                 button.setObjectName("LunarMixGenre")
                 button.setMinimumWidth(80)
                 button.setCheckable(True)
@@ -463,7 +480,7 @@ class LunarOverview(QWidget):
 
     def set_mix_loading(self):
         self._mix_loading = True
-        self.mix_count.setText("Готовим подборку…")
+        _ui.set_text(self.mix_count, 'setText', "Готовим подборку…")
         self.mix_play.setEnabled(True)
 
     def _layout_mix_genres(self):
@@ -484,9 +501,9 @@ class LunarOverview(QWidget):
     def set_mix_playing(self, playing):
         active = playing and self._mix_active is not None
         title = "Приостановить Lunar Mix" if active else "Воспроизвести Lunar Mix"
-        if self.mix_play.accessibleName() != title:
-            self.mix_play.setAccessibleName(title)
-            self.mix_play.setToolTip(title)
+        if self.mix_play.accessibleName() != _ui.tr(title):
+            _ui.set_text(self.mix_play, "setAccessibleName", title)
+            _ui.set_text(self.mix_play, "setToolTip", title)
             self.mix_play.setIcon(icon("pause" if active else "play", BG_DEEP))
         self.mix_play.setEnabled(self._mix_loading or bool(self._mix_sizes) or self._mix_active is not None)
         self.hero.set_mix_playing(active)
@@ -505,9 +522,9 @@ class LunarOverview(QWidget):
         self._has_track = bool(track)
         if track:
             artist = track.get("track_artist") or track.get("artist")
-            self.current.setText(" · ".join(filter(None, (track["track_name"], artist))))
+            _ui.unbind_text(self.current, " · ".join(filter(None, (track["track_name"], artist))))
         else:
-            self.current.setText("Твоя музыка. Твоя орбита.")
+            _ui.set_text(self.current, 'setText', "Твоя музыка. Твоя орбита.")
         self.set_playing(False)
 
     def set_playing(self, playing):
@@ -517,8 +534,8 @@ class LunarOverview(QWidget):
             title, glyph = "Воспроизвести", "play"
         elif not self._has_track:
             title, glyph = "Открыть медиатеку", "next"
-        if self.resume.text() != title:
-            self.resume.setText(title)
+        if self.resume.text() != _ui.tr(title):
+            _ui.set_text(self.resume, "setText", title)
             self.resume.setIcon(icon(glyph, BG_DEEP))
 
     def set_recent(self, rows, error=False):
@@ -528,9 +545,7 @@ class LunarOverview(QWidget):
             item.setData(ITEM_DATA, row["file_path"])
             item.setToolTip(item.text())
             self.recent.addItem(item)
-        self.empty.setText(
-            "Не удалось загрузить историю." if error else "Здесь появятся треки после прослушивания."
-        )
+        _ui.set_text(self.empty, 'setText', "Не удалось загрузить историю." if error else "Здесь появятся треки после прослушивания.")
         self.empty.setVisible(not rows)
         self.recent.setVisible(bool(rows))
 
