@@ -1,3 +1,9 @@
+<p align="center">
+  <img src="assets/branding/lunar-cat.svg" width="180" alt="Lunar Cat — официальный талисман экосистемы Lunar">
+</p>
+
+<p align="center"><em>Lunar Cat — официальный талисман экосистемы Lunar.</em></p>
+
 <img src="assets/local_music_moon.png" width="72" alt="Фирменная луна Music Local">
 
 # Music Local 2.0
