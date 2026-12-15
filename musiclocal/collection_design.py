@@ -11,7 +11,7 @@ from PyQt6.QtCore import QAbstractListModel, QModelIndex, QObject, QPointF, QRec
 from PyQt6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen, QPixmap
 from PyQt6.QtWidgets import (
     QFrame, QHBoxLayout, QLabel, QListView, QPushButton, QStyle,
-    QStyledItemDelegate, QVBoxLayout, QWidget,
+    QStyledItemDelegate, QVBoxLayout,
 )
 
 from . import lunar_flow as flow
@@ -203,7 +203,8 @@ class EntryDelegate(QStyledItemDelegate):
     def sizeHint(self, option, index):
         if self.view.cards:
             return self.view.gridSize()
-        return QSize(100, 34 if index.data(Qt.ItemDataRole.UserRole).heading else 62)
+        entry = index.data(Qt.ItemDataRole.UserRole)
+        return QSize(100, 34 if entry.heading or entry.kind == "more" else 62)
 
     def paint(self, painter, option, index):
         entry = index.data(Qt.ItemDataRole.UserRole)
@@ -215,6 +216,9 @@ class EntryDelegate(QStyledItemDelegate):
         painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
         if entry.heading:
             self._text(painter, rect.adjusted(10, 0, 0, 0), entry.title, 15, flow.ACCENT, True)
+        elif entry.kind == "more":
+            self._surface(painter, rect, option)
+            self._text(painter, rect.adjusted(14, 0, 0, 0), entry.title, 13, flow.MUTED)
         elif self.view.cards:
             self._card(painter, rect.adjusted(0, 0, -8, -8), option, entry)
         else:
@@ -263,14 +267,14 @@ class EntryDelegate(QStyledItemDelegate):
         cover = QRect(rect.x() + 9, rect.y() + 7, 45, 45)
         self._art(painter, cover, entry, 64)
         hover = bool(option.state & QStyle.StateFlag.State_MouseOver)
-        if (hover or playing) and track:
+        if (hover or playing) and (track or entry.kind == "history"):
             painter.fillRect(cover.adjusted(4, 4, -4, -4), QColor(12, 12, 15, 208))
             flow.icon("play", flow.ACCENT if playing else flow.TEXT).paint(painter, cover.adjusted(10, 10, -10, -10))
         if playing:
             painter.fillRect(QRect(rect.x() + 1, rect.y() + 13, 3, 32), QColor(flow.ACCENT))
 
         x = cover.right() + 16
-        tail = 150 if track else 12
+        tail = 150 if track else 156 if entry.detail else 12
         middle = max(60, rect.width() - 75 - tail)
         name_width = middle * 57 // 100 if track and middle > 305 else middle
         self._text(painter, QRect(x, rect.y() + 7, name_width, 23), entry.title, 16, flow.TEXT, True, highlight=True)
@@ -329,10 +333,11 @@ class EntryView(QListView):
     favorite = pyqtSignal(object)
     menu = pyqtSignal(object, object)
 
-    def __init__(self, shelf, *, cards=False, tall=False):
+    def __init__(self, shelf, *, cards=False, tall=False, cell_width=190):
         super().__init__()
         self.cards = cards
         self.tall = tall
+        self.cell_width = cell_width
         self.entry_model = EntryModel(self)
         self.entry_delegate = EntryDelegate(self, shelf)
         self.setModel(self.entry_model)
@@ -351,7 +356,11 @@ class EntryView(QListView):
             self.setMovement(QListView.Movement.Static)
             self.setResizeMode(QListView.ResizeMode.Adjust)
             self.setUniformItemSizes(True)
+            self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOn)
             self.clicked.connect(self._activate)
+        else:
+            self.clicked.connect(lambda index: self._activate(index)
+                                 if index.data(Qt.ItemDataRole.UserRole).kind == "more" else None)
         shelf.changed.connect(self._update_visible)
 
     def count(self):
@@ -361,15 +370,15 @@ class EntryView(QListView):
         self.entry_delegate.query = re.compile(re.escape(query), re.IGNORECASE) if query else None
         self.entry_model.reset(entries)
         if not self.cards:
-            self.setUniformItemSizes(not any(entry.heading for entry in self.entry_model.entries))
+            self.setUniformItemSizes(not any(entry.heading or entry.kind == "more" for entry in self.entry_model.entries))
 
     def resizeEvent(self, event):
-        if self.cards:
-            width = max(160, event.size().width() - 16)
-            columns = max(1, min(6, width // 190))
-            cell_width = width // columns
-            self.setGridSize(QSize(cell_width, min(210, cell_width) + 52 if self.tall else 158))
         super().resizeEvent(event)
+        if self.cards:
+            width = max(160, self.viewport().width() - 1)
+            columns = max(1, min(6, width // self.cell_width))
+            cell_width = width // columns
+            self.setGridSize(QSize(cell_width, min(210, cell_width) + 52 if self.tall else 178))
 
     def _update_visible(self):
         if self.isVisible():
@@ -383,11 +392,11 @@ class EntryView(QListView):
     def mousePressEvent(self, event):
         index = self.indexAt(event.position().toPoint())
         entry = index.data(Qt.ItemDataRole.UserRole)
-        if entry and not self.cards and entry.track and event.button() == Qt.MouseButton.LeftButton:
+        if entry and not self.cards and (entry.track or entry.kind == "history") and event.button() == Qt.MouseButton.LeftButton:
             rect = self.visualRect(index).adjusted(0, 1, -2, -2)
             favorite, menu = self.entry_delegate.action_rects(rect)
             point = event.position().toPoint()
-            if favorite.contains(point) or menu.contains(point):
+            if entry.track and (favorite.contains(point) or menu.contains(point)):
                 self.setCurrentIndex(index)
                 if favorite.contains(point):
                     self.favorite.emit(entry)
@@ -438,14 +447,17 @@ class SectionHeader(QFrame):
 
     def paintEvent(self, event):
         super().paintEvent(event)
-        if self.kind not in ("favorites", "playlist", "history", "genres"):
-            return
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        painter.setOpacity(0.25)
-        painter.setClipRect(self.width() // 2, 6, self.width() // 2 - 12, self.height() - 12)
-        pattern = motif(self.kind, self.kind)
-        painter.drawPixmap(QRect(self.width() * 2 // 3, -6, self.width() // 3, self.height() + 12), pattern, pattern.rect())
+        clip = QPainterPath()
+        clip.addRoundedRect(QRectF(self.rect()).adjusted(1, 1, -1, -1), flow.RADIUS["card"], flow.RADIUS["card"])
+        painter.setClipPath(clip)
+        flow.paint_wave(painter, self.width(), self.height(), ink_strength=0.25)
+        if self.kind in ("favorites", "playlist", "history", "genres"):
+            painter.setOpacity(0.20)
+            pattern = motif(self.kind, self.kind)
+            painter.drawPixmap(QRect(self.width() * 2 // 3, -6, self.width() // 3, self.height() + 12),
+                               pattern, pattern.rect())
         painter.end()
 
 
@@ -466,5 +478,10 @@ def stylesheet():
         QPushButton#LunarLibraryAction {{color: {flow.TEXT}; background: {flow.SURFACE}; border: 1px solid {flow.BORDER};
             border-radius: 10px; padding: 8px 12px; min-height: 20px;}}
         QPushButton#LunarLibraryAction:hover, QPushButton#LunarLibraryAction:focus {{border-color: {flow.ACCENT};}}
+        QPushButton#LunarLibraryAction:checked {{color: {flow.ACCENT}; background: #302718; border-color: #79632b;}}
         QPushButton#LunarLibraryAction:disabled {{color: {flow.DIM};}}
+        QLineEdit#LunarLibraryFilter, QComboBox#LunarLibrarySelect {{background: {flow.SURFACE};
+            color: {flow.TEXT}; border: 1px solid {flow.BORDER}; border-radius: 9px;
+            padding: 6px 10px; min-height: 20px; font-size: 14px;}}
+        QLineEdit#LunarLibraryFilter:focus, QComboBox#LunarLibrarySelect:focus {{border-color: {flow.ACCENT};}}
     """

@@ -203,13 +203,13 @@ def search_tracks(
         args.append(artist)
     if genre and genre != "Все жанры":
         selected_genres = (genre,) if isinstance(genre, str) else tuple(genre)
-        selected_genres = tuple(value for value in selected_genres if value)
+        tag_column = "COALESCE(t.genre, '')" if "" in selected_genres else "t.genre"
         if len(selected_genres) == 1:
-            conditions.append("t.genre=?")
+            conditions.append(f"{tag_column}=?")
             args.append(selected_genres[0])
         elif selected_genres:
             placeholders = ",".join("?" for _ in selected_genres)
-            conditions.append(f"t.genre IN ({placeholders})")
+            conditions.append(f"{tag_column} IN ({placeholders})")
             args.extend(selected_genres)
 
     conn = connect()
@@ -254,7 +254,8 @@ def fetch_genres(connect) -> list[str]:
     return [safe_text(row[0], "Разное") for row in rows]
 
 
-def fetch_albums(connect, sort_mode: str = "Количество треков", reverse: bool = True) -> list[IndexedAlbum]:
+def fetch_albums(connect, sort_mode: str = "Количество треков", reverse: bool = True, *,
+                 include_listened=True) -> list[IndexedAlbum]:
     order_map = {
         "Исполнитель": "a.artist COLLATE NOCASE, a.album_name COLLATE NOCASE",
         "Название": "a.album_name COLLATE NOCASE, a.artist COLLATE NOCASE",
@@ -263,6 +264,10 @@ def fetch_albums(connect, sort_mode: str = "Количество треков", 
     }
     direction = "DESC" if reverse else "ASC"
     order = order_map.get(sort_mode, order_map["Исполнитель"])
+    listened = """(
+        SELECT COALESCE(SUM(ls.listened_ms), 0) FROM listening_sessions ls
+        WHERE COALESCE(NULLIF(ls.album_artist, ''), ls.artist)=a.artist AND ls.album=a.album_name
+    )""" if include_listened else "0"
     conn = connect()
     try:
         rows = conn.execute(
@@ -274,11 +279,7 @@ def fetch_albums(connect, sort_mode: str = "Количество треков", 
                 a.year,
                 a.cover_path,
                 COUNT(t.id) AS track_count,
-                (
-                    SELECT COALESCE(SUM(ls.listened_ms), 0)
-                    FROM listening_sessions ls
-                    WHERE COALESCE(NULLIF(ls.album_artist, ''), ls.artist)=a.artist AND ls.album=a.album_name
-                ) AS listened_ms,
+                {listened} AS listened_ms,
                 (
                     SELECT t2.file_path FROM tracks t2
                     WHERE t2.album_id=a.id ORDER BY t2.id LIMIT 1

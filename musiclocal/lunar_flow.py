@@ -228,7 +228,6 @@ class LunarHero(QFrame):
     def paint_ambient(self, painter, w, h):
         now = time.monotonic()
         phase = (now - WAVE_EPOCH) * .32 if self._motion == "full" else 0
-        count = WAVE["lines"]
         spread = .45 if self._motion == "reduced" else 1
         if self._motion == "full":
             self._mix_gain += (self._mix_target - self._mix_gain) * .10
@@ -236,40 +235,46 @@ class LunarHero(QFrame):
             self._mix_gain = self._mix_target
         lifetime = MOTION["impulse_ms"] / 1000
         pulses = [(x, y, (now - start) / lifetime) for x, y, start in self._pulses]
-        steps = max(1, math.ceil(w / WAVE["sample_gap"]))
-        for strand in range(count):
-            layer = strand / (count - 1) - .5
-            path = QPainterPath()
-            for step in range(steps + 1):
-                u = step / steps
-                x = u * w
-                bend = .22 * math.sin(u * 7.4 + layer * 1.25 - phase * .15)
-                drift = .11 * math.sin(u * 10.6 - layer * 1.7 + phase * .36)
-                y = h * (.71 + bend + drift + layer * (.23 + .60 * u))
-                force = 0
-                for px, py, age in pulses:
-                    distance = math.hypot(x - px, y - py)
-                    offset = (distance - age * 225) / 30
-                    force += 22 * max(0, 1 - age) ** 2 * math.exp(-offset * offset / 4) * math.cos(offset)
-                y += spread * max(-30, min(30, force))
-                if step:
-                    path.lineTo(x, y)
-                else:
-                    path.moveTo(x, y)
-            ink = QColor(WAVE["ink"])
-            fade = QLinearGradient(0, 0, w, 0)
-            for at, alpha in ((0, 0), (.24, 11), (.49, 37), (.74, 112), (1, 21)):
-                ink.setAlpha(round(self._ink_strength * alpha * (1 + self._mix_gain * .38) * (1 - abs(layer) * .85)))
-                fade.setColorAt(at, ink)
-            pen = QPen()
-            pen.setBrush(QBrush(fade))
-            pen.setWidthF(WAVE["stroke"])
-            painter.strokePath(path, pen)
-        for x, y, age in pulses:
-            ring = QColor(WAVE["ink"])
-            ring.setAlpha(round(spread * 116 * max(0, 1 - age) ** 2))
-            painter.setPen(QPen(ring, 1))
-            painter.drawEllipse(QPointF(x, y), 4 + age * 68, 4 + age * 68)
+        paint_wave(painter, w, h, phase=phase, ink_strength=self._ink_strength,
+                   mix_gain=self._mix_gain, pulses=pulses, spread=spread)
+
+
+def paint_wave(painter, w, h, *, phase=0, ink_strength=1, mix_gain=0, pulses=(), spread=1):
+    count = WAVE["lines"]
+    steps = max(1, math.ceil(w / WAVE["sample_gap"]))
+    for strand in range(count):
+        layer = strand / (count - 1) - .5
+        path = QPainterPath()
+        for step in range(steps + 1):
+            u = step / steps
+            x = u * w
+            bend = .22 * math.sin(u * 7.4 + layer * 1.25 - phase * .15)
+            drift = .11 * math.sin(u * 10.6 - layer * 1.7 + phase * .36)
+            y = h * (.71 + bend + drift + layer * (.23 + .60 * u))
+            force = 0
+            for px, py, age in pulses:
+                distance = math.hypot(x - px, y - py)
+                offset = (distance - age * 225) / 30
+                force += 22 * max(0, 1 - age) ** 2 * math.exp(-offset * offset / 4) * math.cos(offset)
+            y += spread * max(-30, min(30, force))
+            if step:
+                path.lineTo(x, y)
+            else:
+                path.moveTo(x, y)
+        ink = QColor(WAVE["ink"])
+        fade = QLinearGradient(0, 0, w, 0)
+        for at, alpha in ((0, 0), (.24, 11), (.49, 37), (.74, 112), (1, 21)):
+            ink.setAlpha(round(ink_strength * alpha * (1 + mix_gain * .38) * (1 - abs(layer) * .85)))
+            fade.setColorAt(at, ink)
+        pen = QPen()
+        pen.setBrush(QBrush(fade))
+        pen.setWidthF(WAVE["stroke"])
+        painter.strokePath(path, pen)
+    for x, y, age in pulses:
+        ring = QColor(WAVE["ink"])
+        ring.setAlpha(round(spread * 116 * max(0, 1 - age) ** 2))
+        painter.setPen(QPen(ring, 1))
+        painter.drawEllipse(QPointF(x, y), 4 + age * 68, 4 + age * 68)
 
 
 def label(text, name):

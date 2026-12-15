@@ -15,6 +15,13 @@ class MusicLocalWindowTests(unittest.TestCase):
     def setUpClass(cls):
         cls.app = QApplication.instance() or QApplication([])
 
+    def wait_for(self, condition):
+        for _ in range(120):
+            if condition():
+                return
+            QTest.qWait(20)
+        self.fail("Window did not receive the background result")
+
     def test_closing_saves_the_first_queue_snapshot(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -62,18 +69,21 @@ class MusicLocalWindowTests(unittest.TestCase):
                     self.assertIs(window.stack.currentWidget(), window.overview)
                     self.assertEqual(window.overview.recent.count(), 1)
                     window.sidebar.btn_tracks.click()
+                    self.wait_for(lambda: window.library.results)
                     self.assertEqual(len(window.library.results), 2)
                     window.sidebar.btn_artists.click()
+                    self.wait_for(lambda: window.artists_page.items.count())
                     self.assertEqual(window.artists_page.items.count(), 1)
                     window.sidebar.btn_genres.click()
+                    self.wait_for(lambda: window.genres_page.items.count())
                     self.assertEqual(window.genres_page.items.count(), 1)
                     window.sidebar.btn_playlists.click()
+                    self.wait_for(lambda: window.playlists_page.grid.items.count())
+                    window.playlists_page.refresh(playlist)
+                    self.wait_for(lambda: window.playlists_page.items.count())
                     self.assertEqual(window.playlists_page.items.count(), 2)
                     window._select_first_track()
-                    for _ in range(100):
-                        if window._queue_restore_task is None:
-                            break
-                        QTest.qWait(20)
+                    self.wait_for(lambda: window._queue_restore_task is None)
                     self.assertEqual(window.queue_index, 1)
                     self.assertEqual(window._resume_position_pending, 1500)
                     self.assertIsNone(window.player)

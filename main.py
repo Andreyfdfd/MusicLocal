@@ -488,7 +488,7 @@ from PyQt6.QtWidgets import (
     QTableWidgetItem,
     QHeaderView,
 )
-from musiclocal import startup, startup_view
+from musiclocal import collection_design, collection_pages, collection_queries, startup, startup_view
 
 from PIL import Image, ImageOps
 
@@ -1601,6 +1601,8 @@ class Sidebar(QFrame):
             candidate.blockSignals(False)
             if self._lunar:
                 candidate.setIcon(self._icon_for(candidate.property("iconKey"), candidate is button))
+                if candidate is not button and candidate.hasFocus():
+                    candidate.clearFocus()
         if self._lunar:
             self._active_button = button
             self._position_marker(animate=True)
@@ -3680,7 +3682,8 @@ class MainWindow(QMainWindow):
         QApplication.instance().installEventFilter(self)
         apply_stylesheet(self)
         if self._lunar:
-            self.setStyleSheet(self.styleSheet() + lunar_flow.stylesheet() + listening_view.stylesheet())
+            self.setStyleSheet(self.styleSheet() + lunar_flow.stylesheet() + listening_view.stylesheet()
+                               + collection_design.stylesheet())
             self._set_lunar_motion(self._lunar_motion)
         self._load_saved_view_state()
         self.player_bar.volume_slider.setValue(int(self.settings.get("volume", 70)))
@@ -3701,14 +3704,13 @@ class MainWindow(QMainWindow):
             return
         if getattr(self, "_lunar", False):
             page = self.stack.currentWidget()
-            stage_visible = page in (self.overview, self.now_playing_page)
             recap_visible = page is self.yearly_recap_page
-            background.solid_background = stage_visible
+            background.solid_background = not recap_visible
             background.set_lunar_painter(
                 self.overview.hero.paint_ambient if recap_visible else None,
                 lunar_flow.MOTION["frame_ms"],
             )
-            background.set_ambient_enabled(not stage_visible and not self.isMinimized() and self._lunar_motion == "full")
+            background.set_ambient_enabled(recap_visible and not self.isMinimized() and self._lunar_motion == "full")
             background.update()
         else:
             background.set_ambient_enabled(True)
@@ -3792,11 +3794,18 @@ class MainWindow(QMainWindow):
         self.overview.playlists_requested.connect(self.show_playlists)
         self.overview.recap_requested.connect(self.show_yearly_recap)
         self.overview.track_requested.connect(self.play_history_path)
-        self.artists_page = BrowsePage("Исполнители", "Найти исполнителя")
-        self.artists_page.selected.connect(self.show_artist_tracks)
-        self.genres_page = BrowsePage("Жанры", "Найти жанр")
-        self.genres_page.selected.connect(self.show_genre_tracks)
-        self.playlists_page = PlaylistsPage(db_connect)
+        if self._lunar:
+            self._build_lunar_library()
+        else:
+            self.artists_page = BrowsePage("Исполнители", "Найти исполнителя")
+            self.artists_page.selected.connect(self.show_artist_tracks)
+            self.genres_page = BrowsePage("Жанры", "Найти жанр")
+            self.genres_page.selected.connect(self.show_genre_tracks)
+            self.playlists_page = PlaylistsPage(db_connect)
+            self.album_page = AlbumPage(self.music_folder)
+            self.library = LibraryPage(self.music_folder)
+            self.history_page = ListeningHistoryPage()
+            self.favorites_page = FavoritesPage(self.music_folder)
         self.playlists_page.create_requested.connect(self.create_playlist)
         self.playlists_page.rename_requested.connect(self.rename_playlist)
         self.playlists_page.delete_requested.connect(self.delete_playlist)
@@ -3814,7 +3823,6 @@ class MainWindow(QMainWindow):
         self.home.sort_changed.connect(self.home_sort_changed)
         self.home.online_cover_search_requested.connect(self.start_online_cover_repair)
 
-        self.album_page = AlbumPage(self.music_folder)
         self.album_page.back.connect(self.show_albums)
         self.album_page.artist_clicked.connect(self.show_artist_tracks)
         self.album_page.play_from.connect(self.play_album_index)
@@ -3823,7 +3831,6 @@ class MainWindow(QMainWindow):
         self.album_page.track_list.playlist_requested.connect(self.add_to_playlist)
         self.album_page.track_list.album_clicked.connect(self._open_album_from_link)
 
-        self.library = LibraryPage(self.music_folder)
         self.library.track_clicked.connect(self.play_library_index)
         self.library.track_list.favorite_changed.connect(self._track_favorite_changed)
         self.library.track_list.artist_clicked.connect(self.show_artist_tracks)
@@ -3832,13 +3839,11 @@ class MainWindow(QMainWindow):
         self.library.play_all.connect(self.play_library_all)
         self.library.shuffle_all.connect(self.shuffle_library)
 
-        self.history_page = ListeningHistoryPage()
         self.history_page.track_activated.connect(self.play_history_path)
         self.history_page.artist_clicked.connect(self.show_artist_tracks)
         self.yearly_recap_page = YearlyRecapPage()
         self.yearly_recap_page.year_selected.connect(self.load_yearly_recap)
         self.yearly_recap_page.playback_requested.connect(self._start_yearly_recap_playback)
-        self.favorites_page = FavoritesPage(self.music_folder)
         self.favorites_page.track_clicked.connect(self.play_favorite_index)
         self.favorites_page.track_list.favorite_changed.connect(self._track_favorite_changed)
         self.favorites_page.track_list.artist_clicked.connect(self.show_artist_tracks)
@@ -3876,6 +3881,9 @@ class MainWindow(QMainWindow):
         self.stack.addWidget(self.yearly_recap_page)
         self.stack.addWidget(self.favorites_page)
         self.stack.addWidget(self.now_playing_page)
+        if self._lunar:
+            for page in (self.artist_detail, self.genre_detail, self.album_grid, self.search_page):
+                self.stack.addWidget(page)
         content_layout.addWidget(self.stack, 1)
         self.stack.currentChanged.connect(self._update_ambient_background)
         self._update_ambient_background(self.stack.currentIndex())
@@ -3917,6 +3925,127 @@ class MainWindow(QMainWindow):
             else None
         )
         self.show_home()
+
+    def _build_lunar_library(self):
+        shelf = self.catalog_shelf = collection_design.CoverShelf(
+            load_qimage_from_cover, resolve_track_cover_path, self
+        )
+        self.library = collection_pages.TracksPage(shelf, self._track_menu, "Композиции", sort=True)
+        self.favorites_page = collection_pages.TracksPage(shelf, self._track_menu, "Избранное", kind="favorites")
+        self.artist_detail = collection_pages.TracksPage(
+            shelf, self._track_menu, "Исполнитель", kind="artists", back=True, sort=True
+        )
+        self.genre_detail = collection_pages.TracksPage(
+            shelf, self._track_menu, "Жанр", kind="genres", back=True, sort=True
+        )
+        for page, back in ((self.artist_detail, self.show_artists), (self.genre_detail, self.show_genres)):
+            page.back.connect(back)
+            page.track_clicked.connect(lambda index, panel=page: self._set_queue(panel.results, index))
+            page.play_all.connect(lambda panel=page: self._set_queue(panel.results))
+            page.shuffle_all.connect(lambda panel=page: self._shuffle_tracks(panel.results))
+            page.track_list.favorite_changed.connect(self._track_favorite_changed)
+            page.track_list.artist_clicked.connect(self.show_artist_tracks)
+            page.track_list.album_clicked.connect(self._open_album_from_link)
+            page.track_list.playlist_requested.connect(self.add_to_playlist)
+        self.album_page = collection_pages.AlbumDetails(
+            shelf, self._track_menu, AsyncCover(100, 12), fetch_album_info, fetch_album_tracks
+        )
+        self.album_page.play_all.connect(lambda: self._set_queue(self.album_page.tracks))
+        self.album_page.shuffle_all.connect(lambda: self._shuffle_tracks(self.album_page.tracks))
+        self.artists_page = collection_pages.GridPage(shelf, "Исполнители", "Найти исполнителя", "artists")
+        self.artists_page.selected.connect(self.show_artist_tracks)
+        self.artists_page.menu.connect(self._collection_menu)
+        self.genres_page = collection_pages.GridPage(shelf, "Жанры", "Найти направление", "genres")
+        self.genres_page.selected.connect(self.show_genre_tracks)
+        self.genres_page.menu.connect(self._collection_menu)
+        self.album_grid = collection_pages.GridPage(shelf, "Альбомы", "Найти альбом", "albums", tall=True)
+        self.album_grid.selected.connect(self.show_album)
+        self.album_grid.menu.connect(self._collection_menu)
+        self.album_sort = QComboBox(objectName="LunarLibrarySelect")
+        self.album_sort.addItems(("Название", "Исполнитель", "Год", "Количество треков"))
+        self.album_sort.setAccessibleName("Сортировка альбомов")
+        self.album_sort.currentTextChanged.connect(lambda: self.show_albums())
+        self.album_grid.header.actions.addWidget(self.album_sort)
+        self.online_covers_button = collection_design.action("Обложки онлайн", "albums", self.start_online_cover_repair)
+        self.album_grid.header.actions.addWidget(self.online_covers_button)
+        self.playlists_page = collection_pages.LibraryPlaylists(shelf, db_connect)
+        self.playlists_page.shuffle_requested.connect(lambda: self.play_playlist(-1, shuffle=True))
+        self.playlists_page.items.favorite.connect(self._toggle_collection_favorite)
+        self.playlists_page.items.menu.connect(self._track_menu)
+        self.history_page = collection_pages.TimelinePage(shelf, lambda: collection_queries.timeline(db_connect))
+        self.search_page = collection_pages.SearchPage(
+            shelf, lambda query: collection_queries.search(db_connect, self.music_folder, query, genre_display_name)
+        )
+        self.search_page.opened.connect(self._open_search_entry)
+        self.search_page.menu.connect(self._collection_menu)
+        self.search_page.favorite.connect(self._toggle_collection_favorite)
+        self._catalog_audio_query = collection_pages.PageQuery(self)
+
+    def _shuffle_tracks(self, tracks):
+        tracks = list(tracks)
+        random.shuffle(tracks)
+        self._set_queue(tracks, shuffle=True)
+
+    def _toggle_collection_favorite(self, entry):
+        track = entry.track or {}
+        self._track_favorite_changed(track.get("id"), not track.get("favorite", False))
+
+    def _track_menu(self, entry, position, view=None):
+        track = entry.track
+        if track is None:
+            return
+        menu = QMenu(self)
+        artist = track.get("track_artist") or track.get("artist", "")
+        if view is not None:
+            menu.addAction("Воспроизвести", lambda: view.track_clicked.emit(entry.key))
+        else:
+            menu.addAction("Воспроизвести", lambda: self._set_queue([track]))
+        menu.addAction("Убрать из избранного" if track.get("favorite") else "Добавить в избранное",
+                       lambda: self._toggle_collection_favorite(entry))
+        menu.addAction("Добавить в плейлист…", lambda: self.add_to_playlist(track))
+        if artist:
+            menu.addAction("Открыть исполнителя", lambda: self.show_artist_tracks(artist))
+        menu.addAction("Открыть альбом", lambda: self._open_album_from_link(track.get("album_id"), track.get("album", "")))
+        menu.exec(position)
+
+    def _collection_menu(self, entry, position):
+        if entry.track is not None:
+            self._track_menu(entry, position)
+            return
+        root = self.music_folder
+        if entry.kind == "albums":
+            reader = partial(fetch_album_tracks, entry.key)
+        elif entry.kind == "artists":
+            reader = partial(search_tracks, "", None, "Название", False, root, artist=entry.key)
+        elif entry.kind == "genres" and isinstance(entry.key, tuple) and len(entry.key) in (2, 3) and entry.key[0] != "expand":
+            tags = (entry.key[2],) if len(entry.key) == 3 else tuple(row[1] for row in entry.key[1])
+            reader = partial(search_tracks, "", tags, "Название", False, root)
+        else:
+            return
+        menu = QMenu(self)
+        play = menu.addAction("Слушать")
+        shuffle = menu.addAction("Перемешать")
+        selected = menu.exec(position)
+        if selected in (play, shuffle):
+            self._catalog_audio_query.load(reader, lambda tracks, error: self._play_catalog(tracks, error, selected is shuffle))
+
+    def _play_catalog(self, tracks, error, shuffle):
+        if error is not None or not tracks:
+            self.statusBar().showMessage(f"Не удалось открыть подборку: {error or 'нет композиций'}", 5000)
+        elif shuffle:
+            self._shuffle_tracks(tracks)
+        else:
+            self._set_queue(tracks)
+
+    def _open_search_entry(self, entry):
+        if entry.kind == "tracks":
+            self._set_queue([row.track for row in self.search_page.groups.get("tracks", ())], entry.key)
+        elif entry.kind == "albums":
+            self.show_album(entry.key)
+        elif entry.kind == "artists":
+            self.show_artist_tracks(entry.key)
+        elif entry.kind == "genres":
+            self.show_genre_tracks(entry.key)
 
     def _load_saved_view_state(self) -> None:
         geometry = self.settings.get("geometry")
@@ -4155,7 +4284,8 @@ class MainWindow(QMainWindow):
             # Avoid constructing a potentially huge album grid while it is hidden.
             self.home._loaded_once = False
 
-        self.library.reload_genres()
+        if not self._lunar:
+            self.library.reload_genres()
         self.library.invalidate_results()
         self.library.set_playing(self.current_path)
         if current_page is self.favorites_page:
@@ -4170,6 +4300,8 @@ class MainWindow(QMainWindow):
             self.show_artists()
         if current_page is self.genres_page:
             self.show_genres()
+        if self._lunar and current_page is self.album_grid:
+            self.show_albums()
         if current_page is self.playlists_page:
             self.playlists_page.refresh()
         if not self.current_track or not self.current_path or not Path(self.current_path).is_file():
@@ -4206,6 +4338,8 @@ class MainWindow(QMainWindow):
         self._cover_repair_task = None
         if repaired:
             COVER_CACHE.clear()
+            if self._lunar:
+                self.catalog_shelf.invalidate()
             current_page = self.stack.currentWidget()
             if current_page is self.home:
                 mode, reverse = self.home.sort.current()
@@ -4242,10 +4376,11 @@ class MainWindow(QMainWindow):
             self._cover_repair_task.cancel()
         if self._online_cover_repair_task is not None:
             self._online_cover_repair_task.cancel()
-            self.home.online_covers_button.setEnabled(False)
-            self.home.online_covers_button.setText("Останавливаем…")
+            button = self.online_covers_button if self._lunar else self.home.online_covers_button
+            button.setEnabled(False)
+            button.setText("Останавливаем…")
             return
-        button = self.home.online_covers_button
+        button = self.online_covers_button if self._lunar else self.home.online_covers_button
         button.setEnabled(True)
         button.setText("Остановить поиск")
         self.statusBar().showMessage("Ищем недостающие обложки в MusicBrainz / Cover Art Archive…")
@@ -4263,17 +4398,23 @@ class MainWindow(QMainWindow):
 
     def _online_cover_finished(self, found: int, misses: int, total: int, cancelled: bool) -> None:
         self._online_cover_repair_task = None
-        button = self.home.online_covers_button
+        button = self.online_covers_button if self._lunar else self.home.online_covers_button
         button.setEnabled(True)
         button.setText("Обложки онлайн")
         if found:
             COVER_CACHE.clear()
-            mode, reverse = self.home.sort.current()
-            self.home.load_albums(mode, reverse)
-            self.library.refresh(
-                self.search_header.edit.text().strip()
-                if self.sidebar.btn_search.isChecked() else ""
-            )
+            if self._lunar:
+                self.catalog_shelf.invalidate()
+                if self.stack.currentWidget() is self.album_grid:
+                    self.show_albums()
+                self.library.refresh()
+            else:
+                mode, reverse = self.home.sort.current()
+                self.home.load_albums(mode, reverse)
+                self.library.refresh(
+                    self.search_header.edit.text().strip()
+                    if self.sidebar.btn_search.isChecked() else ""
+                )
             self.library.set_playing(self.current_path)
             if self.album_page.album_id is not None and self.stack.currentWidget() is self.album_page:
                 self.album_page.load(self.album_page.album_id)
@@ -4306,7 +4447,7 @@ class MainWindow(QMainWindow):
 
     def _online_cover_error(self, message: str) -> None:
         self._online_cover_repair_task = None
-        button = self.home.online_covers_button
+        button = self.online_covers_button if self._lunar else self.home.online_covers_button
         button.setEnabled(True)
         button.setText("Обложки онлайн")
         self.statusBar().showMessage(f"Не удалось выполнить поиск обложек: {message}", 10000)
@@ -4345,12 +4486,25 @@ class MainWindow(QMainWindow):
         self.sidebar.set_active(button)
 
     def show_library(self) -> None:
+        if self._lunar:
+            self._clear_search()
+            root = self.music_folder
+            self.library.configure(
+                lambda query, sort, reverse, _: search_tracks(query, None, sort, reverse, root),
+                title="Композиции",
+            )
+            self.stack.setCurrentWidget(self.library)
+            self.sidebar.set_active(self.sidebar.btn_tracks)
+            return
         self._show_track_filter(self.sidebar.btn_tracks, "Все композиции")
 
     def show_artists(self) -> None:
         self._clear_search()
         self.stack.setCurrentWidget(self.artists_page)
         self.sidebar.set_active(self.sidebar.btn_artists)
+        if self._lunar:
+            self.artists_page.refresh(lambda: collection_queries.artists(db_connect))
+            return
         try:
             self.artists_page.load([
                 (artist["name"], f"Треков {artist['track_count']}", artist["name"])
@@ -4360,12 +4514,25 @@ class MainWindow(QMainWindow):
             self.artists_page.load([], error=True)
 
     def show_artist_tracks(self, artist) -> None:
+        if self._lunar:
+            self._clear_search()
+            root = self.music_folder
+            self.artist_detail.configure(
+                lambda query, sort, reverse, _: search_tracks(query, None, sort, reverse, root, artist=artist),
+                title=artist, caption="Исполнитель",
+            )
+            self.stack.setCurrentWidget(self.artist_detail)
+            self.sidebar.set_active(self.sidebar.btn_artists)
+            return
         self._show_track_filter(self.sidebar.btn_artists, artist, artist=artist)
 
     def show_genres(self) -> None:
         self._clear_search()
         self.stack.setCurrentWidget(self.genres_page)
         self.sidebar.set_active(self.sidebar.btn_genres)
+        if self._lunar:
+            self.genres_page.refresh(lambda: collection_queries.genres(db_connect, genre_display_name))
+            return
         try:
             self.genres_page.load([
                 (label, "", values) for label, values in genre_display_options(fetch_genres())
@@ -4374,6 +4541,20 @@ class MainWindow(QMainWindow):
             self.genres_page.load([], error=True)
 
     def show_genre_tracks(self, genres) -> None:
+        if self._lunar:
+            self._clear_search()
+            category, subgenres, *selected = genres
+            root = self.music_folder
+            tags = tuple(row[1] for row in subgenres)
+            self.genre_detail.configure(
+                lambda query, sort, reverse, tag: search_tracks(query, tags if tag is None else (tag,), sort, reverse, root),
+                title=lunar_mix.labels()[category], genres=subgenres,
+            )
+            if selected:
+                self.genre_detail.genre_combo.setCurrentIndex(self.genre_detail.genre_combo.findData(selected[0]))
+            self.stack.setCurrentWidget(self.genre_detail)
+            self.sidebar.set_active(self.sidebar.btn_genres)
+            return
         genres = tuple(genres)
         self._show_track_filter(self.sidebar.btn_genres, genre_display_name(genres[0]), genres=genres)
 
@@ -4381,7 +4562,10 @@ class MainWindow(QMainWindow):
         self._clear_search()
         self.stack.setCurrentWidget(self.playlists_page)
         self.sidebar.set_active(self.sidebar.btn_playlists)
-        self.playlists_page.refresh()
+        if self._lunar:
+            self.playlists_page.browse()
+        else:
+            self.playlists_page.refresh()
 
     def create_playlist(self) -> str:
         name, accepted = QInputDialog.getText(self, "Новый плейлист", "Название")
@@ -4463,8 +4647,11 @@ class MainWindow(QMainWindow):
         except sqlite3.Error as exc:
             self.statusBar().showMessage(f"Не удалось добавить трек: {exc}", 5000)
 
-    def play_playlist(self, row: int) -> None:
+    def play_playlist(self, row: int, *, shuffle=False) -> None:
         tracks = [track for _, _, _, track in self.playlists_page.tracks if track is not None]
+        if shuffle:
+            self._shuffle_tracks(tracks)
+            return
         if row >= 0:
             selected = self.playlists_page.tracks[row][3]
             if selected is None:
@@ -4544,6 +4731,13 @@ class MainWindow(QMainWindow):
         )
 
     def show_albums(self) -> None:
+        if self._lunar:
+            self._clear_search()
+            self.stack.setCurrentWidget(self.album_grid)
+            self.sidebar.set_active(self.sidebar.btn_collection)
+            mode = self.album_sort.currentText()
+            self.album_grid.refresh(lambda: collection_queries.albums(db_connect, mode, mode == "Количество треков"))
+            return
         self.stack.setCurrentWidget(self.home)
         self.sidebar.set_active(self.sidebar.btn_collection)
         self.home.set_now_playing(self.current_track)
@@ -4648,7 +4842,11 @@ class MainWindow(QMainWindow):
     def show_favorites(self) -> None:
         self.stack.setCurrentWidget(self.favorites_page)
         self.sidebar.set_active(self.sidebar.btn_favorites)
-        self.favorites_page.refresh()
+        if self._lunar:
+            root = self.music_folder
+            self.favorites_page.configure(lambda *_: fetch_favorite_tracks(root))
+        else:
+            self.favorites_page.refresh()
         self.favorites_page.set_playing(self.current_path)
 
     def show_now_playing(self) -> None:
@@ -4683,12 +4881,12 @@ class MainWindow(QMainWindow):
             self._cover_transition.fly(self.now_playing_page.cover, self.player_bar.cover)
 
     def play_favorites_all(self) -> None:
-        self._set_queue(fetch_favorite_tracks(self.music_folder), 0, False)
+        tracks = self.favorites_page.results if self._lunar else fetch_favorite_tracks(self.music_folder)
+        self._set_queue(tracks)
 
     def shuffle_favorites(self) -> None:
-        tracks = fetch_favorite_tracks(self.music_folder)
-        random.shuffle(tracks)
-        self._set_queue(tracks, 0, True)
+        tracks = self.favorites_page.results if self._lunar else fetch_favorite_tracks(self.music_folder)
+        self._shuffle_tracks(tracks)
 
     def play_favorite_index(self, index: int) -> None:
         if self.favorites_page.results:
@@ -4700,17 +4898,18 @@ class MainWindow(QMainWindow):
         except sqlite3.Error:
             track = None
         if track and Path(resolve_track_path(track, self.music_folder)).is_file():
-            tracks = fetch_all_tracks(self.music_folder, "Название", False)
-            for index, candidate in enumerate(tracks):
-                if candidate["id"] == track["id"]:
-                    self._set_queue(tracks, index, False)
-                    return
+            self._set_queue([track])
+            return
         self.statusBar().showMessage(
             "Этот трек не входит в текущую библиотеку. Обнови папку музыки или выполни сканирование.",
             7000,
         )
 
     def show_search(self) -> None:
+        if self._lunar:
+            self.search_now(self.search_header.edit.text())
+            self.search_header.edit.setFocus()
+            return
         self.library.set_filter("Поиск")
         self.stack.setCurrentWidget(self.library)
         self.sidebar.set_active(self.sidebar.btn_search)
@@ -4719,6 +4918,17 @@ class MainWindow(QMainWindow):
         self.library.set_playing(self.current_path)
 
     def search_now(self, query: str) -> None:
+        if self._lunar:
+            query = str(query or "").strip()
+            self.stack.setCurrentWidget(self.search_page)
+            self.sidebar.set_active(self.sidebar.btn_search)
+            self.search_header._timer.stop()
+            if self.search_header.edit.text() != query:
+                self.search_header.edit.blockSignals(True)
+                self.search_header.edit.setText(query)
+                self.search_header.edit.blockSignals(False)
+            self.search_page.search(query)
+            return
         if not self.sidebar.btn_search.isChecked():
             self.library.set_filter("Поиск")
         query = str(query or "").strip()
@@ -4746,7 +4956,7 @@ class MainWindow(QMainWindow):
         self.album_page.load(album_id)
         self.album_page.track_list.set_playing_path(self.current_path)
         self.stack.setCurrentWidget(self.album_page)
-        self.sidebar.set_active(None)
+        self.sidebar.set_active(self.sidebar.btn_collection if self._lunar else None)
 
     # ---------------------------------------------------------------- playback
     @staticmethod
@@ -5020,6 +5230,7 @@ class MainWindow(QMainWindow):
         self.overview.set_playing(True)
         self.album_page.track_list.set_playing_path(path)
         self.library.set_playing(path)
+        self._mark_lunar_views(path)
         self._begin_listening_session(track)
         self.settings["last_track_rel"] = track.get("relative_path", "")
         self.settings["last_track_media_id"] = track.get("media_id", "")
@@ -5359,6 +5570,7 @@ class MainWindow(QMainWindow):
         self.overview.set_track(track)
         self.album_page.track_list.set_playing_path(path)
         self.library.set_playing(path)
+        self._mark_lunar_views(path)
         self.settings["last_track_rel"] = track.get("relative_path", "")
         self.settings["last_track_media_id"] = track.get("media_id", "")
         self.settings["last_position_ms"] = resume_ms
@@ -5418,7 +5630,7 @@ class MainWindow(QMainWindow):
                         self._listening_generation, self._listening_session_ms
                     )
                     self._listening_last_flush_ms = self._listening_session_ms
-                    if self.stack.currentWidget() is self.history_page:
+                    if not self._lunar and self.stack.currentWidget() is self.history_page:
                         self.history_page.refresh()
             else:
                 self._listening_last_sample = None
@@ -5426,6 +5638,12 @@ class MainWindow(QMainWindow):
             pass
 
     # ---------------------------------------------------------------- favorites
+    def _mark_lunar_views(self, path):
+        if self._lunar:
+            for view in (self.artist_detail.track_list, self.genre_detail.track_list,
+                         self.search_page.items, self.playlists_page.items):
+                view.entry_model.set_playing(path)
+
     def _track_favorite_changed(self, track_id: int, value: bool) -> None:
         if not track_id:
             return
@@ -5434,13 +5652,22 @@ class MainWindow(QMainWindow):
         except sqlite3.Error as exc:
             self.statusBar().showMessage(f"Не удалось обновить избранное: {exc}", 5000)
             return
-        for page_list in (self.library.track_list, self.album_page.track_list, self.favorites_page.track_list):
-            for track in page_list.tracks:
-                if track.get("id") in updated:
-                    track["favorite"] = value
-            for row in page_list.rows:
-                if row.track.get("id") in updated:
-                    row.set_favorite(value)
+        visible_lists = (self.library.track_list, self.album_page.track_list, self.favorites_page.track_list)
+        if self._lunar:
+            for page_list in (*visible_lists, self.artist_detail.track_list, self.genre_detail.track_list,
+                              self.search_page.items, self.playlists_page.items):
+                page_list.entry_model.set_favorites(updated, value)
+            for entry in self.search_page.groups.get("tracks", ()):
+                if entry.track.get("id") in updated:
+                    entry.track["favorite"] = value
+        else:
+            for page_list in visible_lists:
+                for track in page_list.tracks:
+                    if track.get("id") in updated:
+                        track["favorite"] = value
+                for row in page_list.rows:
+                    if row.track.get("id") in updated:
+                        row.set_favorite(value)
         for track in self.queue:
             if track.get("id") in updated:
                 track["favorite"] = value
@@ -5451,8 +5678,9 @@ class MainWindow(QMainWindow):
                 button.setChecked(value)
                 button.setToolTip("Убрать из избранного" if value else "Добавить в избранное")
                 button.blockSignals(False)
-        self.favorites_page.refresh()
-        self.favorites_page.set_playing(self.current_path)
+        if self.favorites_page.isVisible():
+            self.favorites_page.refresh()
+            self.favorites_page.set_playing(self.current_path)
 
     def _current_favorite_changed(self, value: bool) -> None:
         if self.current_track:
