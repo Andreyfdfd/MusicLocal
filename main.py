@@ -3624,6 +3624,10 @@ class MainWindow(QMainWindow):
         self._queue_restore_task = None
         self._startup_pool = QThreadPool(self)
         self._startup_pool.setMaxThreadCount(2)
+        self._write_pool = QThreadPool(self)
+        self._write_pool.setMaxThreadCount(1)
+        self._library_writes = set()
+        self._recent_query = collection_pages.PageQuery(self)
         self.vlc_instance = None
         self.player: AudioEngine | None = None
         self._vlc_init_task = None
@@ -4322,6 +4326,8 @@ class MainWindow(QMainWindow):
         was_silent = self.scan_silent
         self.scan_running = False
         self.scan_silent = False
+        self._deferred_play = False
+        self._deferred_mix = None
         self._dispose_scan_overlay()
         self._scan_task = None
 
@@ -4472,10 +4478,11 @@ class MainWindow(QMainWindow):
     def _refresh_recent(self) -> None:
         if not self._profile_ready or self._closing:
             return
-        try:
-            self.overview.set_recent(fetch_listening_view("История", limit=20))
-        except sqlite3.Error:
-            self.overview.set_recent([], error=True)
+        self._recent_query.load(
+            lambda: fetch_listening_view("История", limit=20),
+            lambda rows, error: self.overview.set_recent(rows or [], error=error is not None)
+            if not self._closing else None,
+        )
 
     def _show_track_filter(self, button, title, *, artist="", genres=None) -> None:
         self._clear_search()
@@ -4567,18 +4574,24 @@ class MainWindow(QMainWindow):
         else:
             self.playlists_page.refresh()
 
-    def create_playlist(self) -> str:
+    def create_playlist(self, on_created=None) -> None:
         name, accepted = QInputDialog.getText(self, "Новый плейлист", "Название")
         if not accepted:
-            return ""
-        try:
+            return
+
+        def write():
             with closing(db_connect()) as conn:
-                playlist_id = playlists.create_playlist(conn, name)
-        except (ValueError, sqlite3.Error) as exc:
-            self.statusBar().showMessage(str(exc), 6000)
-            return ""
-        self.playlists_page.refresh(playlist_id)
-        return playlist_id
+                return playlists.create_playlist(conn, name)
+
+        def complete(playlist_id, error):
+            if error is not None:
+                self.statusBar().showMessage(str(error), 6000)
+            elif on_created is not None:
+                on_created(playlist_id)
+            else:
+                self.playlists_page.refresh(playlist_id)
+
+        self._write_library(write, complete)
 
     def rename_playlist(self) -> None:
         playlist_id, old_name = self.playlists_page.selected_playlist()
@@ -4608,12 +4621,29 @@ class MainWindow(QMainWindow):
         )
 
     def _edit_playlist(self, operation, playlist_id, *args, media_id="") -> None:
-        try:
+        def write():
             with closing(db_connect()) as conn:
                 operation(conn, playlist_id, *args)
-            self.playlists_page.refresh(playlist_id, media_id)
-        except (ValueError, sqlite3.Error) as exc:
-            self.statusBar().showMessage(f"Не удалось изменить плейлист: {exc}", 6000)
+
+        def complete(_result, error):
+            if error is not None:
+                self.statusBar().showMessage(f"Не удалось изменить плейлист: {error}", 6000)
+            elif self.playlists_page.selected_playlist()[0] == playlist_id:
+                self.playlists_page.refresh(playlist_id, media_id)
+
+        self._write_library(write, complete)
+
+    def _write_library(self, write, complete):
+        task = startup.ResultTask(write)
+        self._library_writes.add(task)
+
+        def finish(result, error):
+            self._library_writes.discard(task)
+            if not self._closing:
+                complete(result, error)
+
+        task.signals.finished.connect(finish)
+        self._write_pool.start(task)
 
     def add_to_playlist(self, track) -> None:
         if not track:
@@ -4635,17 +4665,28 @@ class MainWindow(QMainWindow):
             action = menu.exec(QCursor.pos())
             if not action:
                 return
-            playlist_id = self.create_playlist() if action == new_list else actions[action]
-            if playlist_id:
-                with closing(db_connect()) as conn:
-                    playlists.add_track(
-                        conn, playlist_id, media_id, track["track_name"],
-                        track.get("track_artist") or track["artist"],
-                    )
-                self.playlists_page.refresh(playlist_id, media_id)
-                self.statusBar().showMessage("Трек есть в плейлисте.", 3500)
+            if action == new_list:
+                self.create_playlist(lambda playlist_id: self._save_playlist_track(playlist_id, media_id, track))
+            else:
+                self._save_playlist_track(actions[action], media_id, track)
         except sqlite3.Error as exc:
             self.statusBar().showMessage(f"Не удалось добавить трек: {exc}", 5000)
+
+    def _save_playlist_track(self, playlist_id, media_id, track):
+        def write():
+            with closing(db_connect()) as conn:
+                playlists.add_track(
+                    conn, playlist_id, media_id, track["track_name"], track.get("track_artist") or track["artist"]
+                )
+
+        def complete(_result, error):
+            if error is not None:
+                self.statusBar().showMessage(f"Не удалось добавить трек: {error}", 5000)
+            else:
+                self.playlists_page.refresh(playlist_id, media_id)
+                self.statusBar().showMessage("Трек есть в плейлисте.", 3500)
+
+        self._write_library(write, complete)
 
     def play_playlist(self, row: int, *, shuffle=False) -> None:
         tracks = [track for _, _, _, track in self.playlists_page.tracks if track is not None]
@@ -5647,10 +5688,14 @@ class MainWindow(QMainWindow):
     def _track_favorite_changed(self, track_id: int, value: bool) -> None:
         if not track_id:
             return
-        try:
-            updated = set_favorite(track_id, value)
-        except sqlite3.Error as exc:
-            self.statusBar().showMessage(f"Не удалось обновить избранное: {exc}", 5000)
+        self._write_library(
+            lambda: set_favorite(track_id, value),
+            lambda updated, error: self._favorite_written(updated, error, value),
+        )
+
+    def _favorite_written(self, updated, error, value):
+        if error is not None:
+            self.statusBar().showMessage(f"Не удалось обновить избранное: {error}", 5000)
             return
         visible_lists = (self.library.track_list, self.album_page.track_list, self.favorites_page.track_list)
         if self._lunar:
@@ -5909,6 +5954,7 @@ def main() -> int:
             pool.clear()
             pool.waitForDone()
             window._startup_pool.waitForDone()
+            window._write_pool.waitForDone()
             window.deleteLater()
             QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
 

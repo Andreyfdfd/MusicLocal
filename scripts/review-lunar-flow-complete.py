@@ -124,16 +124,30 @@ def review(main, app, output, playlist):
 
     window.startup_stage.connect(show_first_stage)
     window.startup_finished.connect(lambda error: splash.show_error(error) if error else splash.open_main_window(window))
+
+    def profile_rows():
+        with closing(main.db_connect()) as db:
+            return {table: set(db.execute(f"SELECT * FROM {table}").fetchall()) for table in (
+                "media_favorites", "playlists", "playlist_tracks", "listening_sessions",
+            )}
+
     try:
         wait(lambda: window.isVisible() and window._mix_groups and not window.scan_running,
              "startup could not load fixture")
         window.resize(1460, 900)
+        saved_rows = profile_rows()
         assert window.player is None
         capture(window, output, "home")
         assert not splash.isVisible()
         window.show_library()
         wait(lambda: len(window.library.results) == 48, "track index")
         capture(window, output, "tracks")
+        favorite = window.library.results[0]
+        initial_favorite = favorite["favorite"]
+        window._track_favorite_changed(favorite["id"], not initial_favorite)
+        wait(lambda: favorite["favorite"] != initial_favorite, "favorite change")
+        window._track_favorite_changed(favorite["id"], initial_favorite)
+        wait(lambda: favorite["favorite"] == initial_favorite, "restore favorite")
         window.library.sort.setCurrentText("Длительность")
         wait(lambda: window.library.results[0]["duration_ms"] <= window.library.results[-1]["duration_ms"]
              and window.library.request.active is None, "duration sort")
@@ -226,10 +240,17 @@ def review(main, app, output, playlist):
         window.show_albums()
         wait(lambda: window.album_grid.items.count() == 8, "compact albums")
         capture(window, output, "albums-compact")
+        remaining = profile_rows()
+        for table, rows in saved_rows.items():
+            if table == "listening_sessions":
+                assert rows <= remaining[table], table
+            else:
+                assert rows == remaining[table], table
         print("PASS: eight pages and details, favorites, playlist reorder, search, VLC, keys, motion, compact layout")
     finally:
         window.close()
         window._startup_pool.waitForDone()
+        window._write_pool.waitForDone()
         main.QThreadPool.globalInstance().waitForDone()
         app.processEvents()
 
@@ -249,6 +270,12 @@ def run():
         app.setStyle("Fusion")
         playlist = seed(main, root)
         review(main, app, output, playlist)
+        error_view = main.startup_view.StartupWindow("reduced")
+        error_view.show()
+        error_view.show_error("Не удалось открыть тестовую базу.")
+        assert error_view.retry.isVisible() and not error_view.canvas._timer.isActive()
+        capture(error_view, output, "startup-error")
+        error_view.close()
 
 
 if __name__ == "__main__":

@@ -53,7 +53,7 @@ def seed(main, root):
                             volume=0, lunar_motion="off", maximized=False))
 
 
-def benchmark(main, app, control):
+def benchmark(main, app, control, large_view):
     from PyQt6.QtCore import QEvent, QObject, QTimer, Qt
     from PyQt6.QtTest import QTest
 
@@ -61,6 +61,7 @@ def benchmark(main, app, control):
     marks = {}
     gaps = []
     last_tick = start
+    reads = {"tags": [], "covers": []}
 
     def mark(name):
         marks.setdefault(name, time.perf_counter() - start)
@@ -90,6 +91,19 @@ def benchmark(main, app, control):
         (main.MainWindow, "_start_current_after_vlc_ready"),
     ):
         wrap(owner, attr)
+
+    def measure_reads(original, stages):
+        @wraps(original)
+        def inner(*args, **kwargs):
+            before = time.perf_counter()
+            try:
+                return original(*args, **kwargs)
+            finally:
+                reads[stages].append((time.perf_counter() - before) * 1000)
+        return inner
+
+    main.ScanTask.parse_media = staticmethod(measure_reads(main.ScanTask.parse_media, "tags"))
+    main.load_qimage_from_cover = measure_reads(main.load_qimage_from_cover, "covers")
 
     def heartbeat():
         nonlocal last_tick
@@ -142,9 +156,29 @@ def benchmark(main, app, control):
                 and time.perf_counter() - start > marks["mix_ready"] + 0.15):
             break
     print(f"max event-loop gap after show: {max(gaps, default=0):.0f} ms", flush=True)
+    if large_view:
+        before = time.perf_counter()
+        window.show_library()
+        while len(window.library.results) != 7608 and time.perf_counter() - before < 8:
+            QTest.qWait(20)
+        assert len(window.library.results) == 7608, "large library did not load"
+        visible = window.library.track_list
+        last_index = visible.entry_model.index(7607)
+        while time.perf_counter() - before < 8:
+            visible.scrollTo(last_index, visible.ScrollHint.PositionAtBottom)
+            if visible.viewport().rect().intersects(visible.visualRect(last_index)):
+                break
+            QTest.qWait(20)
+        assert visible.viewport().rect().intersects(visible.visualRect(last_index)), "last row is not reachable"
+        from PyQt6.QtWidgets import QWidget
+        print(f"large view: 7608 rows, {len(visible.viewport().findChildren(QWidget))} viewport child widgets, "
+              f"{(time.perf_counter() - before) * 1000:.1f} ms query, layout and navigation to last row", flush=True)
     window.close()
     main.QThreadPool.globalInstance().waitForDone()
+    window._startup_pool.waitForDone()
     QTest.qWait(20)
+    for stage, timings in reads.items():
+        print(f"{stage}: {len(timings)} calls; {sum(timings):.1f} ms accumulated in workers", flush=True)
     if "playing" not in marks:
         raise RuntimeError("Playback did not start")
 
@@ -154,6 +188,7 @@ def main():
     parser.add_argument("workspace", type=Path)
     parser.add_argument("--seed", action="store_true")
     parser.add_argument("--control", choices=("mix", "player"), default="mix")
+    parser.add_argument("--large-view", action="store_true")
     args = parser.parse_args()
     root = args.workspace.resolve()
     os.environ["LOCALMUSIC_PROFILE_DIR"] = str(root / "test-profile")
@@ -171,7 +206,7 @@ def main():
     else:
         if not player.QUEUE_PATH.is_file():
             parser.error("Use --seed to create a synthetic test profile first")
-        benchmark(player, app, args.control)
+        benchmark(player, app, args.control, args.large_view)
 
 
 if __name__ == "__main__":

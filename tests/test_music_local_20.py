@@ -66,6 +66,7 @@ class MusicLocalWindowTests(unittest.TestCase):
                 try:
                     window._profile_ready = True
                     window._refresh_recent()
+                    self.wait_for(lambda: window.overview.recent.count() == 1)
                     self.assertIs(window.stack.currentWidget(), window.overview)
                     self.assertEqual(window.overview.recent.count(), 1)
                     window.sidebar.btn_tracks.click()

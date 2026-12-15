@@ -426,8 +426,10 @@ class LibraryPlaylists(QWidget):
         layout = section_layout(detail)
         self.header = SectionHeader("", kind="playlist")
         self.header.actions.addWidget(action("К плейлистам", "previous", self.browse))
-        self.header.actions.addWidget(action("Перемешать", "shuffle", self.shuffle_requested.emit))
-        self.header.actions.addWidget(action("Слушать", "play", lambda: self.play_requested.emit(-1), primary=True))
+        self.shuffle_button = action("Перемешать", "shuffle", self.shuffle_requested.emit)
+        self.play_button = action("Слушать", "play", lambda: self.play_requested.emit(-1), primary=True)
+        self.header.actions.addWidget(self.shuffle_button)
+        self.header.actions.addWidget(self.play_button)
         layout.addWidget(self.header)
         controls = QHBoxLayout()
         controls.addWidget(action("Переименовать", "playlist", self.rename_requested.emit))
@@ -447,6 +449,8 @@ class LibraryPlaylists(QWidget):
         layout.addWidget(self.items, 1)
         self.stack.addWidget(detail)
         self.detail = detail
+        self.play_button.setEnabled(False)
+        self.shuffle_button.setEnabled(False)
         self._selection()
 
     def selected_playlist(self):
@@ -472,8 +476,13 @@ class LibraryPlaylists(QWidget):
             self.browse()
             return
         if key != self.playlist_id:
+            self.name = ""
             self.tracks = []
             self.items.entries([])
+            self.header.title.setText("Плейлист")
+            self.header.caption.setText("Загружаем композиции…")
+            self.play_button.setEnabled(False)
+            self.shuffle_button.setEnabled(False)
         self.playlist_id = key
         self.stack.setCurrentWidget(self.detail)
 
@@ -496,6 +505,8 @@ class LibraryPlaylists(QWidget):
         self.header.title.setText(self.name)
         self.header.set_art(motif("playlist", self.playlist_id, 72))
         available = sum(track is not None for _, _, _, track in self.tracks)
+        self.play_button.setEnabled(bool(available))
+        self.shuffle_button.setEnabled(bool(available))
         self.header.caption.setText(f"{track_count(len(self.tracks))} · доступно {available}")
         self.items.entries([
             track_entry(track, i, detail=f"{i + 1:02} · {track['album']}") if track else
