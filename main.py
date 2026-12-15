@@ -488,7 +488,7 @@ from PyQt6.QtWidgets import (
     QTableWidgetItem,
     QHeaderView,
 )
-from musiclocal import startup
+from musiclocal import startup, startup_view
 
 from PIL import Image, ImageOps
 
@@ -5629,12 +5629,46 @@ def main() -> int:
     app.setApplicationName(APP_NAME)
     app.setStyle("Fusion")
     window = None
-    try:
-        window = MainWindow()
-        if window.settings.get("maximized", True):
-            window.showMaximized()
+    settings = load_settings()
+    splash = startup_view.StartupWindow(settings.get("lunar_motion", "full"))
+    splash.dismissed.connect(app.quit)
+    requested_play = False
+
+    def request_play():
+        nonlocal requested_play
+        if window is None:
+            requested_play = True
         else:
-            window.show()
+            window.toggle_play_pause()
+
+    def finish_startup(error):
+        if error:
+            splash.show_error(error)
+        else:
+            splash.open_main_window(window)
+
+    def build_window():
+        nonlocal window
+        splash.set_stage("Подготавливаем интерфейс")
+        if window is not None:
+            window._startup_pending = True
+            window._validate_music_folder()
+            return
+        try:
+            window = MainWindow()
+        except Exception as error:
+            splash.show_error(str(error))
+            return
+        window.startup_stage.connect(splash.set_stage)
+        window.startup_finished.connect(finish_startup)
+        if requested_play:
+            window.toggle_play_pause()
+
+    splash.play_requested.connect(request_play)
+    splash.retry_requested.connect(build_window)
+    splash.show()
+    QTimer.singleShot(0, build_window)
+    try:
         return app.exec()
     except Exception as exc:
         QMessageBox.critical(None, f"Ошибка запуска {APP_NAME}", str(exc))
