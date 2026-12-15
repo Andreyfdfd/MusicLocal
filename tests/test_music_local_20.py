@@ -5,6 +5,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from PyQt6.QtWidgets import QApplication
+from PyQt6.QtTest import QTest
 
 import main
 
@@ -56,6 +57,8 @@ class MusicLocalWindowTests(unittest.TestCase):
                 main.playback_queue.save_queue(main.QUEUE_PATH, music, list(reversed(tracks)))
                 window = main.MainWindow()
                 try:
+                    window._profile_ready = True
+                    window._refresh_recent()
                     self.assertIs(window.stack.currentWidget(), window.overview)
                     self.assertEqual(window.overview.recent.count(), 1)
                     window.sidebar.btn_tracks.click()
@@ -66,7 +69,11 @@ class MusicLocalWindowTests(unittest.TestCase):
                     self.assertEqual(window.genres_page.items.count(), 1)
                     window.sidebar.btn_playlists.click()
                     self.assertEqual(window.playlists_page.items.count(), 2)
-                    self.assertTrue(window._select_first_track())
+                    window._select_first_track()
+                    for _ in range(100):
+                        if window._queue_restore_task is None:
+                            break
+                        QTest.qWait(20)
                     self.assertEqual(window.queue_index, 1)
                     self.assertEqual(window._resume_position_pending, 1500)
                     self.assertIsNone(window.player)
@@ -75,3 +82,23 @@ class MusicLocalWindowTests(unittest.TestCase):
                     self.app.processEvents()
                     main.QThreadPool.globalInstance().waitForDone(3000)
                     self.app.processEvents()
+
+    def test_space_routes_once_and_stays_with_text_entry(self):
+        with patch.object(main.MainWindow, "_post_start"):
+            window = main.MainWindow()
+            window.show()
+            try:
+                window.activateWindow()
+                window.stack.setFocus()
+                self.app.processEvents()
+                with patch.object(window, "toggle_play_pause") as toggle:
+                    QTest.keyClick(window.stack, main.Qt.Key.Key_Space)
+                    toggle.assert_called_once()
+                    window.search_header.edit.setFocus()
+                    QTest.keyClick(window.search_header.edit, main.Qt.Key.Key_Space)
+                    self.assertEqual(" ", window.search_header.edit.text())
+                    toggle.assert_called_once()
+                    QTest.keyClick(window.search_header.edit, main.Qt.Key.Key_MediaTogglePlayPause)
+                    self.assertEqual(2, toggle.call_count)
+            finally:
+                window.close()

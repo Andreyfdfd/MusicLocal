@@ -198,7 +198,7 @@ def capture_listening(window, output, *, check_playback=False):
         window.settings["last_track_rel"] = track["relative_path"]
         window.settings["last_track_media_id"] = track["media_id"]
         window.settings["last_position_ms"] = 0
-        assert window._select_first_track()
+        window._select_first_track()
         wait_for(lambda: page._details_path == track["file_path"])
 
     wait_for(lambda: window.current_track is not None and not window.scan_running)

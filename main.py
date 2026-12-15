@@ -49,7 +49,6 @@ from pathlib import Path
 from typing import Optional
 
 from functools import partial
-from itertools import chain
 
 from musiclocal import database, library, listening, lunar_mix, playback_queue, playlists, scanning, transfer
 from musiclocal import listening_view, lunar_flow
@@ -76,7 +75,7 @@ from musiclocal.visuals import (
 
 from mutagen import File as MutagenFile
 from artwork_fetcher import find_cover_bytes
-from playback_resume import find_saved_track_index, saved_resume_position_ms
+from playback_resume import saved_resume_position_ms
 from yearly_recap import fetch_available_years, fetch_yearly_recap
 
 # ============================================================================
@@ -468,6 +467,10 @@ from PyQt6.QtWidgets import (
     QSizePolicy,
     QMessageBox,
     QLineEdit,
+    QTextEdit,
+    QPlainTextEdit,
+    QAbstractButton,
+    QAbstractSpinBox,
     QInputDialog,
     QComboBox,
     QStackedWidget,
@@ -485,6 +488,7 @@ from PyQt6.QtWidgets import (
     QTableWidgetItem,
     QHeaderView,
 )
+from musiclocal import startup
 
 from PIL import Image, ImageOps
 
@@ -1563,7 +1567,7 @@ class Sidebar(QFrame):
         button.setProperty("iconKey", icon_key)
         button.setCheckable(True)
         button.setAutoExclusive(True)
-        button.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        button.setFocusPolicy(Qt.FocusPolicy.TabFocus)
         button.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
         button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
         button.setIconSize(QSize(20, 20))
@@ -2712,7 +2716,6 @@ class LibraryPage(QWidget):
         self.genre_combo.setObjectName("Combo")
         self.genre_combo.setMinimumWidth(164)
         self.genre_combo.addItem("Все жанры")
-        self.reload_genres()
         self.genre_combo.currentTextChanged.connect(self._genre_changed)
         head.addWidget(self.genre_combo)
 
@@ -3591,6 +3594,8 @@ class YearlyRecapTask(QRunnable):
 
 class MainWindow(QMainWindow):
     vlc_init_completed = pyqtSignal(object, object)
+    startup_stage = pyqtSignal(str)
+    startup_finished = pyqtSignal(str)
     def __init__(self):
         super().__init__()
         self.setWindowTitle(APP_NAME)
@@ -3608,9 +3613,15 @@ class MainWindow(QMainWindow):
         # it as a selected library unless the user actually configured a folder.
         self.music_folder = configured_folder or Path()
 
-        # libVLC is initialized lazily at the first playback request so that
-        # opening the library does not pay the native engine startup cost.
-        ensure_database_schema()
+        self._profile_ready = False
+        self._startup_pending = True
+        self._startup_scan_pending = False
+        self._deferred_play = False
+        self._deferred_mix = None
+        self._index_task = None
+        self._queue_restore_task = None
+        self._startup_pool = QThreadPool(self)
+        self._startup_pool.setMaxThreadCount(2)
         self.vlc_instance = None
         self.player: AudioEngine | None = None
         self._vlc_init_task = None
@@ -3666,6 +3677,7 @@ class MainWindow(QMainWindow):
         self._settings_timer.timeout.connect(lambda: save_settings(self.settings))
 
         self._build_ui()
+        QApplication.instance().installEventFilter(self)
         apply_stylesheet(self)
         if self._lunar:
             self.setStyleSheet(self.styleSheet() + lunar_flow.stylesheet() + listening_view.stylesheet())
@@ -3921,20 +3933,63 @@ class MainWindow(QMainWindow):
 
     def _post_start(self) -> None:
         create_desktop_shortcut_async()
+        self._request_vlc_initialization()
         self._validate_music_folder()
-        # Keep the restored track selected but paused. VLC is initialized only
-        # after an explicit Play request, preventing startup from ever autoplaying.
 
     # ------------------------------------------------------------------ folder
     def _validate_music_folder(self) -> None:
-        if (
-            self._music_folder_configured
-            and self.music_folder.exists()
-            and self.music_folder.is_dir()
-        ):
-            self._load_or_scan_existing()
+        root = self.music_folder if self._music_folder_configured else None
+        saved_rel = self.settings.get("last_track_rel", "")
+        saved_id = self.settings.get("last_track_media_id", "")
+        self.startup_stage.emit("Открываем локальную медиатеку")
+        task = startup.ResultTask(lambda: startup.open_library(DB_PATH, root, saved_rel, saved_id))
+        self._index_task = task
+        task.signals.finished.connect(self._on_index_opened)
+        self._startup_pool.start(task)
+
+    def _on_index_opened(self, result, error) -> None:
+        self._index_task = None
+        self._startup_pending = False
+        if self._closing:
             return
-        self.choose_music_folder(initial=True)
+        if self._lunar:
+            self.overview.set_startup_pending(False)
+        if error is not None:
+            self._deferred_play = False
+            self._deferred_mix = None
+            self.startup_finished.emit(str(error))
+            self.statusBar().showMessage(f"Не удалось открыть медиатеку: {error}")
+            if self._lunar:
+                self.overview.set_mix_catalog({}, self._mix_selected)
+            return
+
+        self._profile_ready = True
+        same_root, track = result
+        if same_root:
+            self.startup_stage.emit("Восстанавливаем выбранную композицию")
+            self._startup_scan_pending = self._lunar
+            self._select_first_track()
+            if track is not None:
+                self.queue = [track]
+                saved_rel = self.settings.get("last_track_rel")
+                saved_id = self.settings.get("last_track_media_id")
+                is_saved = track["relative_path"] == saved_rel or bool(saved_id and track.get("media_id") == saved_id)
+                self._apply_selected_track(0, is_saved)
+            self._refresh_mix()
+            self.library.invalidate_results()
+            if not self._lunar:
+                self.start_scan(silent=True)
+        elif self._music_folder_configured and self.music_folder.is_dir():
+            self.start_scan(silent=True)
+        else:
+            self._cancel_play_request()
+            if self._lunar:
+                self.overview.set_mix_catalog({}, self._mix_selected)
+            QTimer.singleShot(0, lambda: self.choose_music_folder(initial=True))
+        self.startup_finished.emit("")
+        QTimer.singleShot(0, self._refresh_recent)
+        if track is not None:
+            self._play_selected_if_requested()
 
     def choose_music_folder(self, initial: bool = False) -> None:
         if self.scan_running:
@@ -3953,6 +4008,10 @@ class MainWindow(QMainWindow):
                 self.statusBar().showMessage("Папка с музыкой не выбрана")
             return
         self._play_after_vlc_init = False
+        self._deferred_play = False
+        self._deferred_mix = None
+        self._queue_restore_task = None
+        self._startup_scan_pending = False
         self._finish_listening_session(completed=False)
         if self.player is not None:
             try:
@@ -3970,6 +4029,7 @@ class MainWindow(QMainWindow):
         self._set_mix_mode(None)
         if self._lunar:
             self.overview.set_mix_catalog({}, self._mix_selected)
+            self.overview.set_mix_loading()
         self.history = []
         self.history_pos = -1
         self.player_bar.set_track(None)
@@ -3998,44 +4058,6 @@ class MainWindow(QMainWindow):
         self.library.track_list.set_tracks([])
         self.history_page.refresh()
 
-    def _load_or_scan_existing(self) -> None:
-        count = 0
-        first_track_path = ""
-
-        try:
-            conn = db_connect()
-            try:
-                # The presence check must be O(1); COUNT(*) would scan the whole
-                # tracks table on the UI thread and delay startup on large libraries.
-                row = conn.execute("SELECT file_path FROM tracks ORDER BY id LIMIT 1").fetchone()
-                if row:
-                    count = 1
-                    first_track_path = str(row[0] or "")
-            finally:
-                conn.close()
-        except Exception:
-            count = 0
-
-        # If the saved database appears to belong to this music folder, show
-        # the cached library immediately and refresh it in the background.
-        # A database from another root must not be shown as if it were current.
-        same_root_hint = bool(
-            first_track_path
-            and ScanTask._is_inside_root(first_track_path, self.music_folder)
-        )
-
-        if count > 0 and same_root_hint:
-            self.home.load_albums("Количество треков", True)
-            self.library.invalidate_results()
-            self._select_first_track()
-            self._refresh_mix()
-            self.statusBar().showMessage("Библиотека загружена; проверяем изменения…")
-            self.start_scan(silent=True)
-        else:
-            # First run, empty database, or a changed music folder: use the
-            # visible scan panel so the user understands why the library is empty.
-            self.start_scan()
-
     def _make_cover_repair_task(self) -> CoverRepairTask:
         task = CoverRepairTask(self.music_folder)
         task.signals.finished.connect(self._cover_repair_finished)
@@ -4045,7 +4067,7 @@ class MainWindow(QMainWindow):
         return task
 
     def start_scan(self, silent: bool = False) -> None:
-        if self.scan_running or not self.music_folder:
+        if not self._profile_ready or self.scan_running or not self.music_folder:
             return
 
         self.scan_running = True
@@ -4136,8 +4158,9 @@ class MainWindow(QMainWindow):
         self.library.reload_genres()
         self.library.invalidate_results()
         self.library.set_playing(self.current_path)
-        self.favorites_page.refresh()
-        self.favorites_page.set_playing(self.current_path)
+        if current_page is self.favorites_page:
+            self.favorites_page.refresh()
+            self.favorites_page.set_playing(self.current_path)
         if current_page is self.album_page and self.album_page.album_id is not None:
             self.album_page.load(self.album_page.album_id)
             self.album_page.track_list.set_playing_path(self.current_path)
@@ -4294,6 +4317,8 @@ class MainWindow(QMainWindow):
         self.search_header.edit.blockSignals(True)
         self.search_header.edit.clear()
         self.search_header.edit.blockSignals(False)
+        if self.search_header.edit.hasFocus():
+            self.stack.setFocus(Qt.FocusReason.OtherFocusReason)
 
     def show_home(self) -> None:
         self._clear_search()
@@ -4304,6 +4329,8 @@ class MainWindow(QMainWindow):
         self._refresh_recent()
 
     def _refresh_recent(self) -> None:
+        if not self._profile_ready or self._closing:
+            return
         try:
             self.overview.set_recent(fetch_listening_view("История", limit=20))
         except sqlite3.Error:
@@ -4748,10 +4775,8 @@ class MainWindow(QMainWindow):
         if not self._lunar or not self.music_folder:
             return
         self._mix_generation += 1
-        root = self.music_folder
         self._mix_task = lunar_flow.MixCatalogTask(
-            self._mix_generation, lambda: fetch_all_tracks(root),
-            lambda track: resolve_track_path(track, root),
+            self._mix_generation, lambda: library.fetch_mix_tracks(db_connect),
         )
         self._mix_task.signals.finished.connect(self._mix_catalog_ready)
         QThreadPool.globalInstance().start(self._mix_task)
@@ -4760,13 +4785,21 @@ class MainWindow(QMainWindow):
         if self._closing or generation != self._mix_generation:
             return
         self._mix_task = None
+        if self._startup_scan_pending:
+            self._startup_scan_pending = False
+            QTimer.singleShot(0, lambda: self.start_scan(silent=True) if not self._closing else None)
         if isinstance(data, Exception):
+            self._deferred_mix = None
+            self.overview.set_mix_catalog({}, self._mix_selected)
             self.statusBar().showMessage(f"Lunar Mix · {data}", 5000)
             return
         self._mix_groups = data
         if self._mix_selected not in data and not self._mix_active:
             self._mix_selected = "all"
         self.overview.set_mix_catalog({key: len(rows) for key, rows in data.items()}, self._mix_selected)
+        requested, self._deferred_mix = self._deferred_mix, None
+        if requested is not None:
+            self._start_mix(requested if requested in data else self._mix_selected)
 
     def _set_mix_mode(self, category) -> None:
         self._mix_active = category
@@ -4778,6 +4811,12 @@ class MainWindow(QMainWindow):
     def _start_mix(self, category) -> None:
         tracks = self._mix_groups.get(category)
         if not tracks:
+            if self._startup_pending or self._mix_task is not None or self.scan_running:
+                self._deferred_play = False
+                self._deferred_mix = category
+                self.statusBar().showMessage("Lunar Mix запустится после подготовки подборки")
+            else:
+                self.statusBar().showMessage("В этой подборке нет доступных композиций", 5000)
             return
         self._mix_selected = category
         self.settings["lunar_mix_selected"] = category
@@ -4787,9 +4826,6 @@ class MainWindow(QMainWindow):
 
     def _toggle_mix(self) -> None:
         if self._mix_active == self._mix_selected:
-            if self._vlc_init_pending and self._play_after_vlc_init:
-                self._play_after_vlc_init = False
-                return
             self.toggle_play_pause()
         else:
             self._start_mix(self._mix_selected)
@@ -4798,6 +4834,9 @@ class MainWindow(QMainWindow):
         tracks = [self._normalise_track(track) for track in tracks]
         if not tracks:
             return
+        self._queue_restore_task = None
+        self._deferred_play = False
+        self._deferred_mix = None
         self._resume_position_pending = 0
         self.settings["last_position_ms"] = 0
         self.queue = tracks
@@ -4875,7 +4914,7 @@ class MainWindow(QMainWindow):
         task = VLCInitTask()
         self._vlc_init_task = task
         task.signals.finished.connect(self.vlc_init_completed)
-        QThreadPool.globalInstance().start(task, 2)
+        self._startup_pool.start(task, 2)
 
     def _on_vlc_init_completed(self, instance, error) -> None:
         self._vlc_init_pending = False
@@ -4885,12 +4924,8 @@ class MainWindow(QMainWindow):
                 instance.release()
             return
         if error is not None or instance is None:
-            self.statusBar().clearMessage()
-            QMessageBox.warning(
-                self, "Не удалось запустить аудиодвижок",
-                f"{error or 'libVLC did not initialize'}\n\n"
-                "Проверь, что рядом с программой есть VLC и папка plugins."
-            )
+            self._play_after_vlc_init = False
+            self.statusBar().showMessage(f"Не удалось запустить VLC: {error or 'аудиодвижок недоступен'}")
             return
         self.vlc_instance = instance
         self._vlc_init_completed = True
@@ -4901,8 +4936,7 @@ class MainWindow(QMainWindow):
         )
         self._log_playback_timing("vlc_engine_initialization", init_ms)
         self.statusBar().showMessage("Аудиодвижок готов.", 2500)
-        # Only continue into playback when initialization was requested by an
-        # explicit Play action. Startup never initializes VLC or autoplays.
+        # Warming the engine leaves playback paused unless the user requested Play.
         if self._play_after_vlc_init:
             self._play_after_vlc_init = False
             self._start_current_after_vlc_ready()
@@ -4997,7 +5031,11 @@ class MainWindow(QMainWindow):
         self._log_playback_timing("post_playback_ui_and_session", (time.perf_counter() - stage) * 1000)
 
     def toggle_play_pause(self) -> None:
+        self._deferred_mix = None
         if self.queue_index < 0:
+            if self._startup_pending or self._queue_restore_task is not None or self.scan_running:
+                self._deferred_play = True
+                self.statusBar().showMessage("Воспроизведение начнётся после выбора композиции")
             return
         if (
             self.player is None
@@ -5219,20 +5257,61 @@ class MainWindow(QMainWindow):
         if self.stack.currentWidget() is self.history_page:
             self.history_page.refresh()
 
-    def _select_first_track(self) -> bool:
-        """Select a sensible default track without opening VLC or starting playback."""
-        try:
-            tracks = fetch_all_tracks(
-                self.music_folder,
-                "Название",
-                False,
-            )
-        except Exception as exc:
-            self.statusBar().showMessage(f"Не удалось выбрать трек: {exc}", 5000)
-            return False
-        if not tracks:
-            return False
+    def _select_first_track(self) -> None:
+        if self._queue_restore_task is not None:
+            return
+        root = self.music_folder
+        saved_rel = self.settings.get("last_track_rel", "")
+        saved_id = self.settings.get("last_track_media_id", "")
+        task = startup.ResultTask(
+            lambda: startup.restore_library_queue(db_connect, root, QUEUE_PATH, saved_rel, saved_id)
+        )
+        self._queue_restore_task = task
+        task.signals.finished.connect(
+            lambda data, error: self._on_queue_restored(task, data, error)
+        )
+        self._startup_pool.start(task)
 
+    def _on_queue_restored(self, task, result, error):
+        if self._closing or task is not self._queue_restore_task:
+            return
+        self._queue_restore_task = None
+        if error is not None:
+            self._deferred_play = False
+            self.statusBar().showMessage(f"Не удалось восстановить очередь: {error}", 5000)
+            return
+        queue, mix, index, saved, unavailable = result
+        if index < 0:
+            self._deferred_play = False
+            return
+        continuing = bool(self.current_track and (self._player_media_path or self._play_after_vlc_init))
+        if continuing:
+            key = lunar_mix.track_key(self.current_track)
+            match = next((i for i, track in enumerate(queue) if lunar_mix.track_key(track) == key), None)
+            if match is None:
+                queue.insert(0, self.current_track)
+                unavailable = {i + 1 for i in unavailable}
+                index = 0
+                mix = None
+            else:
+                index = match
+                queue[index] = self.current_track
+                unavailable.discard(index)
+        self.queue = queue
+        self._unavailable_queue_items = unavailable
+        if self._lunar and mix in lunar_mix.labels():
+            self._mix_selected = mix
+            self.shuffle_enabled = False
+        else:
+            mix = None
+        self._set_mix_mode(mix)
+        if continuing:
+            self.queue_index = index
+            self.history = [index]
+            self.history_pos = 0
+            self.player_bar.set_queue(queue, index)
+            self.player_bar.set_shuffle(self.shuffle_enabled)
+            return
         self._finish_listening_session(completed=False)
         if self.player is not None:
             try:
@@ -5240,42 +5319,18 @@ class MainWindow(QMainWindow):
             except Exception:
                 pass
         self._player_media_path = ""
-        restored, mix = playback_queue.restore_state(QUEUE_PATH, self.music_folder, tracks)
-        if self._lunar and mix in lunar_mix.labels():
-            self._mix_selected = mix
-            self.shuffle_enabled = False
-        else:
-            mix = None
-        self._set_mix_mode(mix)
-        self.queue = [self._normalise_track(track) for track in (restored or tracks)]
-        self._unavailable_queue_items.clear()
-        saved_rel = self.settings.get("last_track_rel", "")
-        saved_media_id = self.settings.get("last_track_media_id", "")
-        saved_index = find_saved_track_index(self.queue, saved_rel)
-        if saved_media_id and (
-            saved_index < 0 or self.queue[saved_index].get("media_id") != saved_media_id
-        ):
-            saved_index = next(
-                (index for index, item in enumerate(self.queue) if item.get("media_id") == saved_media_id),
-                -1,
-            )
+        self._apply_selected_track(index, index == saved)
+        self._play_selected_if_requested()
 
-        preferred = [saved_index] if saved_index >= 0 else []
-        path = ""
-        for index in chain(preferred, range(len(self.queue))):
-            if index in self._unavailable_queue_items:
-                continue
-            track = self.queue[index]
-            candidate = resolve_track_path(track, self.music_folder)
-            if candidate and Path(candidate).is_file():
-                self.queue_index = index
-                path = candidate
-                break
-            self._unavailable_queue_items.add(index)
-        if not path:
-            self.queue_index = -1
-            return False
+    def _play_selected_if_requested(self):
+        if self._deferred_play and self.queue_index >= 0:
+            self._deferred_play = False
+            self._start_current()
 
+    def _apply_selected_track(self, index, is_saved):
+        self.queue_index = index
+        track = self.queue[index]
+        path = track["file_path"]
         self.history = [self.queue_index]
         self.history_pos = 0
         self.player_bar.set_shuffle(self.shuffle_enabled)
@@ -5287,7 +5342,7 @@ class MainWindow(QMainWindow):
         self.player_bar.set_track(track)
         resume_ms = saved_resume_position_ms(
             track.get("relative_path", ""),
-            track.get("relative_path", "") if self.queue_index == saved_index else "",
+            track.get("relative_path", "") if is_saved else "",
             self.settings.get("last_position_ms", 0),
             self.track_duration,
         )
@@ -5308,7 +5363,6 @@ class MainWindow(QMainWindow):
         self.settings["last_track_media_id"] = track.get("media_id", "")
         self.settings["last_position_ms"] = resume_ms
         self._settings_timer.start()
-        return True
 
     def _tick(self) -> None:
         if not self._player_media_path or self.player is None:
@@ -5437,6 +5491,55 @@ class MainWindow(QMainWindow):
             self.show_album(int(row[0]))
 
     # ---------------------------------------------------------------- keyboard
+    def eventFilter(self, source, event):
+        if (event.type() != QEvent.Type.KeyPress or not isinstance(source, QWidget)
+                or source.window() is not self or QApplication.activeModalWidget() is not None
+                or QApplication.activePopupWidget() is not None):
+            return super().eventFilter(source, event)
+        key = event.key()
+        if key == Qt.Key.Key_Space:
+            if event.modifiers() != Qt.KeyboardModifier.NoModifier:
+                return False
+            focus = QApplication.focusWidget() or source
+            while focus is not None and focus is not self:
+                if isinstance(focus, (QLineEdit, QTextEdit, QPlainTextEdit, QAbstractSpinBox,
+                                      QComboBox, QAbstractButton, QMenu)):
+                    return False
+                if isinstance(focus, QAbstractItemView) and focus.selectionMode() in (
+                    QAbstractItemView.SelectionMode.MultiSelection, QAbstractItemView.SelectionMode.ExtendedSelection,
+                ):
+                    return False
+                focus = focus.parentWidget()
+            if not event.isAutoRepeat():
+                self.toggle_play_pause()
+            return True
+
+        if key in (Qt.Key.Key_MediaPlay, Qt.Key.Key_MediaPause, Qt.Key.Key_MediaTogglePlayPause,
+                   Qt.Key.Key_MediaNext, Qt.Key.Key_MediaPrevious, Qt.Key.Key_MediaStop):
+            if event.isAutoRepeat():
+                return True
+            playing = self.player is not None and self.player.state() == PlaybackState.PLAYING
+            if key == Qt.Key.Key_MediaNext:
+                self.play_next()
+            elif key == Qt.Key.Key_MediaPrevious:
+                self.play_previous()
+            elif key == Qt.Key.Key_MediaStop:
+                self._cancel_play_request()
+                self._stop_playback()
+            elif key == Qt.Key.Key_MediaPause:
+                self._cancel_play_request()
+                if playing:
+                    self.toggle_play_pause()
+            elif key == Qt.Key.Key_MediaTogglePlayPause or not playing:
+                self.toggle_play_pause()
+            return True
+        return super().eventFilter(source, event)
+
+    def _cancel_play_request(self):
+        self._play_after_vlc_init = False
+        self._deferred_play = False
+        self._deferred_mix = None
+
     def keyPressEvent(self, event) -> None:
         if event.modifiers() & Qt.KeyboardModifier.ControlModifier:
             if event.key() == Qt.Key.Key_K:
@@ -5450,9 +5553,6 @@ class MainWindow(QMainWindow):
                 self.start_scan()
                 return
 
-        if event.key() == Qt.Key.Key_Space:
-            self.toggle_play_pause()
-            return
         if event.key() == Qt.Key.Key_Left:
             try:
                 current = max(0, self.player.position_ms() - 5000)
@@ -5478,6 +5578,8 @@ class MainWindow(QMainWindow):
     # ---------------------------------------------------------------- close
     def closeEvent(self, event) -> None:
         self._closing = True
+        QApplication.instance().removeEventFilter(self)
+        self._cancel_play_request()
         if self._lunar:
             self._cover_transition.cancel()
         self.content_background.set_ambient_enabled(False)
@@ -5544,6 +5646,7 @@ def main() -> int:
             pool = QThreadPool.globalInstance()
             pool.clear()
             pool.waitForDone()
+            window._startup_pool.waitForDone()
             window.deleteLater()
             QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
 

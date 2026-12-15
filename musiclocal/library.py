@@ -67,8 +67,12 @@ def _track_from_row(row) -> IndexedTrack:
     }
 
 
-def _base_track_sql() -> str:
-    return """
+def _base_track_sql(*, include_listened=True) -> str:
+    listened = """COALESCE((
+        SELECT SUM(ls.listened_ms) FROM listening_sessions ls
+        WHERE ls.track_key IN (t.media_id, t.file_path)
+    ), 0)""" if include_listened else "0"
+    return f"""
         SELECT
             t.id,
             t.track_name,
@@ -84,15 +88,36 @@ def _base_track_sql() -> str:
             a.album_name,
             a.year,
             a.cover_path,
-            COALESCE((
-                SELECT SUM(ls.listened_ms)
-                FROM listening_sessions ls
-                WHERE ls.track_key IN (t.media_id, t.file_path)
-            ), 0) AS listened_ms,
+            {listened} AS listened_ms,
             t.media_id
         FROM tracks t
         JOIN albums a ON a.id=t.album_id
     """
+
+
+def startup_candidates(conn, relative_path, media_id):
+    """Prefer the saved file using indexed lookups, then offer a default track."""
+    base = _base_track_sql(include_listened=False)
+    if relative_path:
+        row = conn.execute(base + " WHERE t.relative_path=? LIMIT 1", (relative_path,)).fetchone()
+        if row and (not media_id or row[-1] == media_id):
+            yield _track_from_row(row)
+    if media_id:
+        row = conn.execute(base + " WHERE t.media_id=? ORDER BY t.id LIMIT 1", (media_id,)).fetchone()
+        if row:
+            yield _track_from_row(row)
+    row = conn.execute(base + " ORDER BY t.track_name LIMIT 1").fetchone()
+    if row:
+        yield _track_from_row(row)
+
+
+def fetch_mix_tracks(connect):
+    conn = connect()
+    try:
+        rows = conn.execute(_base_track_sql(include_listened=False) + " ORDER BY t.track_name, t.id").fetchall()
+    finally:
+        conn.close()
+    return [_track_from_row(row) for row in rows]
 
 
 def fetch_all_tracks(

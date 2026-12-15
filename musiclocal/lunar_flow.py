@@ -291,18 +291,15 @@ class MixCatalogSignals(QObject):
 
 
 class MixCatalogTask(QRunnable):
-    def __init__(self, generation, load_tracks, resolve):
+    def __init__(self, generation, load_tracks):
         super().__init__()
         self.generation = generation
         self.load_tracks = load_tracks
-        self.resolve = resolve
         self.signals = MixCatalogSignals()
 
     def run(self):
         try:
-            tracks = (dict(track, file_path=path) for track in self.load_tracks()
-                      if (path := self.resolve(track)) and Path(path).is_file())
-            result = lunar_mix.catalog(tracks)
+            result = lunar_mix.catalog(self.load_tracks())
         except Exception as error:
             result = error
         self.signals.finished.emit(self.generation, result)
@@ -323,6 +320,7 @@ class LunarOverview(QWidget):
         super().__init__()
         self.setObjectName("LunarOverview")
         self._has_track = False
+        self._startup_pending = True
         self.hero = LunarHero()
         root = QVBoxLayout(self)
         root.setContentsMargins(SPACE["gutter"], 0, SPACE["gutter"], SPACE["large"])
@@ -370,6 +368,7 @@ class LunarOverview(QWidget):
 
         self._mix_buttons = {}
         self._mix_sizes = {}
+        self._mix_loading = True
         self._mix_selected = "all"
         self._mix_active = None
         self._mix_strip = QWidget()
@@ -440,6 +439,7 @@ class LunarOverview(QWidget):
         self._layout_mix_genres()
 
     def set_mix_catalog(self, counts, selected):
+        self._mix_loading = False
         self._mix_sizes = counts
         for key in list(self._mix_buttons):
             if key not in counts:
@@ -455,6 +455,11 @@ class LunarOverview(QWidget):
         self._layout_mix_genres()
         self.select_mix(selected, self._mix_active)
         self._mix_strip.setVisible(bool(counts))
+
+    def set_mix_loading(self):
+        self._mix_loading = True
+        self.mix_count.setText("Готовим подборку…")
+        self.mix_play.setEnabled(True)
 
     def _layout_mix_genres(self):
         columns = 6 if self.width() >= 870 else 4
@@ -478,14 +483,18 @@ class LunarOverview(QWidget):
             self.mix_play.setAccessibleName(title)
             self.mix_play.setToolTip(title)
             self.mix_play.setIcon(icon("pause" if active else "play", BG_DEEP))
-        self.mix_play.setEnabled(bool(self._mix_sizes) or self._mix_active is not None)
+        self.mix_play.setEnabled(self._mix_loading or bool(self._mix_sizes) or self._mix_active is not None)
         self.hero.set_mix_playing(active)
 
     def _resume_or_browse(self):
-        if self._has_track:
+        if self._has_track or self._startup_pending:
             self.continue_requested.emit()
         else:
             self.library_requested.emit()
+
+    def set_startup_pending(self, pending):
+        self._startup_pending = pending
+        self.set_playing(False)
 
     def set_track(self, track):
         self._has_track = bool(track)
@@ -499,7 +508,9 @@ class LunarOverview(QWidget):
     def set_playing(self, playing):
         self.set_mix_playing(playing)
         title, glyph = ("Пауза", "pause") if playing else ("Продолжить", "play")
-        if not self._has_track:
+        if not self._has_track and self._startup_pending:
+            title, glyph = "Воспроизвести", "play"
+        elif not self._has_track:
             title, glyph = "Открыть медиатеку", "next"
         if self.resume.text() != title:
             self.resume.setText(title)
