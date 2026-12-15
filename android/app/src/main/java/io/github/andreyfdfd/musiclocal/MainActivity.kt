@@ -32,7 +32,8 @@ import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     private val model by viewModels<HomeViewModel>()
-    private val requestAudio = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
+    private val requestAudio = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) model.playback.requestRestore()
         model.refresh()
     }
 
@@ -55,6 +56,8 @@ class MainActivity : ComponentActivity() {
                     onToggle = model.playback::toggle,
                     onPrevious = { model.playback.previous() },
                     onNext = { model.playback.next() },
+                    onShuffle = model.playback::toggleShuffle,
+                    onRepeat = model.playback::cycleRepeat,
                 )
             }
         }
@@ -64,6 +67,16 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         model.playback.connect()
         model.refresh()
+    }
+
+    override fun onStart() {
+        super.onStart()
+        model.playback.setVisible(true)
+    }
+
+    override fun onStop() {
+        model.playback.setVisible(false)
+        super.onStop()
     }
 
     private fun openSettings() {
@@ -79,7 +92,7 @@ internal class HomeViewModel(application: Application) : AndroidViewModel(applic
 
     val status = mutableStatus.asStateFlow()
     val tracks = library.tracks.stateIn(viewModelScope, SharingStarted.Lazily, emptyList<LocalTrack>())
-    val playback = PlaybackConnection(application)
+    val playback = PlaybackConnection(application, viewModelScope)
 
     fun refresh() {
         if (!getApplication<Application>().canReadAudio()) {

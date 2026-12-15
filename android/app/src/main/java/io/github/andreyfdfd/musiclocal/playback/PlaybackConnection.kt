@@ -2,45 +2,67 @@ package io.github.andreyfdfd.musiclocal.playback
 
 import android.content.ComponentName
 import android.content.Context
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
-import androidx.media3.common.MediaItem
-import androidx.media3.common.MediaMetadata
+import androidx.media3.common.C
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.ListenableFuture
 import io.github.andreyfdfd.musiclocal.storage.LocalTrack
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import java.util.concurrent.ExecutionException
 
+enum class PlaybackStatus { Idle, Buffering, Ready, Ended }
+
 data class PlaybackState(
-    val connected: Boolean = false,
     val connectionFailed: Boolean = false,
     val currentUri: String? = null,
+    val portableMediaId: String? = null,
     val title: String? = null,
+    val positionMs: Long = 0,
+    val durationMs: Long? = null,
+    val status: PlaybackStatus = PlaybackStatus.Idle,
+    val isPlaying: Boolean = false,
     val wantsPlay: Boolean = false,
+    val shuffleEnabled: Boolean = false,
+    val repeatMode: RepeatMode = RepeatMode.Off,
+    val playbackErrorCode: Int? = null,
+    val canSelectTrack: Boolean = false,
+    val canToggle: Boolean = false,
+    val canSeek: Boolean = false,
+    val canShuffle: Boolean = false,
+    val canRepeat: Boolean = false,
     val hasPrevious: Boolean = false,
     val hasNext: Boolean = false,
-    val playbackFailed: Boolean = false,
 )
 
-internal class PlaybackConnection(private val context: Context) {
+internal class PlaybackConnection(private val context: Context, private val scope: CoroutineScope) {
     private val mutableState = MutableStateFlow(PlaybackState())
     val state = mutableState.asStateFlow()
 
     private var pending: ListenableFuture<MediaController>? = null
     private var controller: MediaController? = null
+    private var visible = false
+    private var positionJob: Job? = null
 
     private val listener = object : Player.Listener {
         override fun onEvents(player: Player, events: Player.Events) {
             publish(player)
+            updatePositionObserver()
         }
     }
 
     fun connect() {
+        requestRestore()
         if (pending != null) return
 
         val token = SessionToken(context, ComponentName(context, PlaybackService::class.java))
@@ -61,6 +83,7 @@ internal class PlaybackConnection(private val context: Context) {
                     controller = player
                     player.addListener(listener)
                     publish(player)
+                    updatePositionObserver()
                 } catch (error: ExecutionException) {
                     Log.w("MusicLocal", "MediaSession connection failed", error)
                     release()
@@ -71,26 +94,15 @@ internal class PlaybackConnection(private val context: Context) {
     }
 
     fun play(tracks: List<LocalTrack>, index: Int) {
-        val player = controller ?: return
-        val queue = tracks.map { track ->
-            MediaItem.Builder()
-                .setMediaId(track.contentUri)
-                .setUri(track.contentUri)
-                .setMediaMetadata(
-                    MediaMetadata.Builder()
-                        .setTitle(track.title)
-                        .setArtist(track.artist)
-                        .build()
-                )
-                .build()
-        }
+        val player = controller?.takeIf { mutableState.value.canSelectTrack } ?: return
+        val queue = tracks.map { it.toQueueTrack().mediaItem() }
         player.setMediaItems(queue, index, 0)
         player.prepare()
         player.play()
     }
 
     fun toggle() {
-        val player = controller ?: return
+        val player = controller?.takeIf { mutableState.value.canToggle } ?: return
         when {
             player.playbackState == Player.STATE_ENDED -> {
                 player.seekToDefaultPosition()
@@ -105,27 +117,98 @@ internal class PlaybackConnection(private val context: Context) {
         }
     }
 
-    fun previous() = controller?.seekToPreviousMediaItem()
-    fun next() = controller?.seekToNextMediaItem()
+    fun previous() {
+        if (mutableState.value.hasPrevious) controller?.seekToPreviousMediaItem()
+    }
+
+    fun next() {
+        if (mutableState.value.hasNext) controller?.seekToNextMediaItem()
+    }
+
+    fun toggleShuffle() {
+        val player = controller?.takeIf { mutableState.value.canShuffle } ?: return
+        player.shuffleModeEnabled = !player.shuffleModeEnabled
+    }
+
+    fun cycleRepeat() {
+        val player = controller?.takeIf { mutableState.value.canRepeat } ?: return
+        player.repeatMode = when (player.repeatMode) {
+            Player.REPEAT_MODE_OFF -> Player.REPEAT_MODE_ALL
+            Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE
+            else -> Player.REPEAT_MODE_OFF
+        }
+    }
+
+    fun requestRestore() {
+        val player = controller ?: return
+        if (player.currentMediaItem == null && player.isSessionCommandAvailable(restoreQueueCommand)) {
+            player.sendCustomCommand(restoreQueueCommand, Bundle.EMPTY)
+        }
+    }
+
+    fun setVisible(visible: Boolean) {
+        this.visible = visible
+        controller?.let(::publish)
+        updatePositionObserver()
+    }
 
     fun release() {
         controller?.removeListener(listener)
         controller = null
         pending?.let(MediaController::releaseFuture)
         pending = null
+        positionJob?.cancel()
+        positionJob = null
     }
 
     private fun publish(player: Player) {
+        val item = player.currentMediaItem
+        val hasItem = item != null
         mutableState.value = PlaybackState(
-            connected = true,
-            currentUri = player.currentMediaItem?.mediaId,
+            currentUri = item?.mediaId,
+            portableMediaId = item?.portableMediaId,
             title = player.mediaMetadata.title?.toString(),
+            positionMs = player.currentPosition.coerceAtLeast(0),
+            durationMs = player.duration.takeUnless { it == C.TIME_UNSET },
+            status = when (player.playbackState) {
+                Player.STATE_BUFFERING -> PlaybackStatus.Buffering
+                Player.STATE_READY -> PlaybackStatus.Ready
+                Player.STATE_ENDED -> PlaybackStatus.Ended
+                else -> PlaybackStatus.Idle
+            },
+            isPlaying = player.isPlaying,
             wantsPlay = player.playWhenReady &&
                 player.playbackState != Player.STATE_ENDED &&
                 player.playbackState != Player.STATE_IDLE,
-            hasPrevious = player.hasPreviousMediaItem(),
-            hasNext = player.hasNextMediaItem(),
-            playbackFailed = player.playerError != null,
+            shuffleEnabled = player.shuffleModeEnabled,
+            repeatMode = player.repeatMode.asRepeatMode(),
+            playbackErrorCode = player.playerError?.errorCode,
+            canSelectTrack = player.isCommandAvailable(Player.COMMAND_CHANGE_MEDIA_ITEMS) &&
+                player.isCommandAvailable(Player.COMMAND_PREPARE) &&
+                player.isCommandAvailable(Player.COMMAND_PLAY_PAUSE),
+            canToggle = hasItem && player.isCommandAvailable(Player.COMMAND_PLAY_PAUSE),
+            canSeek = hasItem && player.isCurrentMediaItemSeekable &&
+                player.isCommandAvailable(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM),
+            canShuffle = hasItem && player.isCommandAvailable(Player.COMMAND_SET_SHUFFLE_MODE),
+            canRepeat = hasItem && player.isCommandAvailable(Player.COMMAND_SET_REPEAT_MODE),
+            hasPrevious = player.hasPreviousMediaItem() &&
+                player.isCommandAvailable(Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM),
+            hasNext = player.hasNextMediaItem() && player.isCommandAvailable(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM),
         )
+    }
+
+    private fun updatePositionObserver() {
+        val player = controller
+        if (!visible || player?.isPlaying != true) {
+            positionJob?.cancel()
+            positionJob = null
+        } else if (positionJob == null) {
+            positionJob = scope.launch {
+                while (isActive) {
+                    delay(500)
+                    publish(player)
+                }
+            }
+        }
     }
 }

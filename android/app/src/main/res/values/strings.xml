@@ -21,4 +21,11 @@
     <string name="pause">Пауза</string>
     <string name="playback_error">Не удалось открыть аудио.</string>
     <string name="connection_error">Не удалось подключиться к плееру.</string>
+    <string name="buffering">Загрузка аудио…</string>
+    <string name="playback_time">%1$s / %2$s</string>
+    <string name="shuffle_on">Перемешивание вкл.</string>
+    <string name="shuffle_off">Перемешивание выкл.</string>
+    <string name="repeat_off">Повтор выкл.</string>
+    <string name="repeat_one">Повтор трека</string>
+    <string name="repeat_all">Повтор очереди</string>
 </resources>

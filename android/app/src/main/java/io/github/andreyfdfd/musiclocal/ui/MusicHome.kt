@@ -49,6 +49,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.andreyfdfd.musiclocal.R
 import io.github.andreyfdfd.musiclocal.playback.PlaybackState
+import io.github.andreyfdfd.musiclocal.playback.PlaybackStatus
+import io.github.andreyfdfd.musiclocal.playback.RepeatMode
 import io.github.andreyfdfd.musiclocal.storage.LocalTrack
 
 internal enum class LibraryStatus { Loading, PermissionRequired, Error, Ready }
@@ -65,10 +67,12 @@ internal fun MusicHome(
     onToggle: () -> Unit,
     onPrevious: () -> Unit,
     onNext: () -> Unit,
+    onShuffle: () -> Unit,
+    onRepeat: () -> Unit,
 ) {
     Scaffold(
         bottomBar = {
-            PlayerBar(playback, onToggle, onPrevious, onNext)
+            PlayerBar(playback, onToggle, onPrevious, onNext, onShuffle, onRepeat)
         },
     ) { insets ->
         LazyColumn(
@@ -109,7 +113,7 @@ internal fun MusicHome(
 
             if (status == LibraryStatus.Ready || status == LibraryStatus.Error) {
                 itemsIndexed(tracks, key = { _, track -> track.contentUri }) { index, track ->
-                    TrackRow(track, track.contentUri == playback.currentUri, playback.connected) {
+                    TrackRow(track, track.contentUri == playback.currentUri, playback.canSelectTrack) {
                         onPlay(index)
                     }
                 }
@@ -210,6 +214,8 @@ private fun PlayerBar(
     onToggle: () -> Unit,
     onPrevious: () -> Unit,
     onNext: () -> Unit,
+    onShuffle: () -> Unit,
+    onRepeat: () -> Unit,
 ) {
     Surface {
         Column(Modifier.fillMaxWidth().navigationBarsPadding()) {
@@ -224,23 +230,69 @@ private fun PlayerBar(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    if (playback.connectionFailed || playback.playbackFailed) {
-                        val error = if (playback.connectionFailed) R.string.connection_error else R.string.playback_error
-                        Text(stringResource(error), color = LunarFlow.danger, style = MaterialTheme.typography.bodySmall)
-                    }
+                    PlaybackDetail(playback)
                 }
 
                 PlayerButton(R.string.previous, playback.hasPrevious, onPrevious)
                 PlayerButton(
                     if (playback.wantsPlay) R.string.pause else R.string.play,
-                    playback.currentUri != null && playback.connected,
+                    playback.canToggle,
                     onToggle,
                     highlighted = true,
                 )
                 PlayerButton(R.string.next, playback.hasNext, onNext)
             }
+            if (playback.currentUri != null) {
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = LunarFlow.medium),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    val shuffleLabel = if (playback.shuffleEnabled) R.string.shuffle_on else R.string.shuffle_off
+                    TextButton(onClick = onShuffle, enabled = playback.canShuffle) {
+                        Text(stringResource(shuffleLabel))
+                    }
+                    val repeatLabel = when (playback.repeatMode) {
+                        RepeatMode.Off -> R.string.repeat_off
+                        RepeatMode.One -> R.string.repeat_one
+                        RepeatMode.All -> R.string.repeat_all
+                    }
+                    TextButton(onClick = onRepeat, enabled = playback.canRepeat) {
+                        Text(stringResource(repeatLabel))
+                    }
+                }
+            }
         }
     }
+}
+
+@Composable
+private fun PlaybackDetail(playback: PlaybackState) {
+    val error = when {
+        playback.connectionFailed -> R.string.connection_error
+        playback.playbackErrorCode != null -> R.string.playback_error
+        else -> null
+    }
+    val detail = when {
+        error != null -> stringResource(error)
+        playback.status == PlaybackStatus.Buffering -> stringResource(R.string.buffering)
+        playback.currentUri == null -> return
+        else -> {
+            val position = playback.positionMs.playbackTime()
+            val duration = playback.durationMs?.playbackTime()
+            if (duration == null) position else stringResource(R.string.playback_time, position, duration)
+        }
+    }
+    Text(
+        detail,
+        color = if (error == null) LunarFlow.muted else LunarFlow.danger,
+        style = MaterialTheme.typography.bodySmall,
+    )
+}
+
+private fun Long.playbackTime(): String {
+    val seconds = this / 1_000
+    val remainder = (seconds % 60).toString().padStart(2, '0')
+    return "${seconds / 60}:$remainder"
 }
 
 @Composable
