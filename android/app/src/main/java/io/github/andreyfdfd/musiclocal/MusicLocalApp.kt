@@ -10,8 +10,8 @@ import java.io.File
 class MusicLocalApp : Application() {
     internal val playbackStore by lazy { PlaybackStore(File(noBackupFilesDir, "playback-queue.json")) }
 
-    val library by lazy {
+    internal val library by lazy {
         val database = Room.databaseBuilder(this, LibraryDatabase::class.java, "library.db").build()
-        AudioLibrary(this, database.tracks())
+        AudioLibrary(this, database.tracks(), database.browse(), database.userLibrary())
     }
 }

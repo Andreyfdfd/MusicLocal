@@ -4,11 +4,8 @@ import android.os.Bundle
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
-import io.github.andreyfdfd.musiclocal.storage.LocalTrack
 
 private const val PORTABLE_MEDIA_ID = "portableMediaId"
-
-internal fun LocalTrack.toQueueTrack() = QueueTrack(contentUri, title, artist, portableMediaId)
 
 internal fun QueueTrack.mediaItem(): MediaItem = MediaItem.Builder()
     .setMediaId(contentUri)

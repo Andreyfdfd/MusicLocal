@@ -11,6 +11,8 @@ internal object LunarFlow {
     val deepBackground = Color(0xFF0C0C0F)
     val surface = Color(0xFF19191D)
     val selectedSurface = Color(0xFF25252A)
+    val pressedSurface = Color(0xFF303035)
+    val accentSurface = Color(0xFF332B16)
     val border = Color(0xFF303036)
     val foreground = Color.White
     val muted = Color(0xFFB8B8C0)
@@ -20,6 +22,7 @@ internal object LunarFlow {
 
     val small = 8.dp
     val medium = 16.dp
+    val controlRadius = 10.dp
     val cardRadius = 16.dp
     val heroRadius = 22.dp
 }
@@ -27,10 +30,22 @@ internal object LunarFlow {
 private val palette = darkColorScheme(
     primary = LunarFlow.accent,
     onPrimary = LunarFlow.deepBackground,
+    primaryContainer = LunarFlow.accentSurface,
+    onPrimaryContainer = LunarFlow.accent,
+    secondary = LunarFlow.accent,
+    onSecondary = LunarFlow.deepBackground,
+    secondaryContainer = LunarFlow.accentSurface,
+    onSecondaryContainer = LunarFlow.accent,
     background = LunarFlow.background,
     onBackground = LunarFlow.foreground,
     surface = LunarFlow.surface,
     surfaceVariant = LunarFlow.selectedSurface,
+    surfaceTint = LunarFlow.accent,
+    surfaceContainerLowest = LunarFlow.deepBackground,
+    surfaceContainerLow = LunarFlow.background,
+    surfaceContainer = LunarFlow.surface,
+    surfaceContainerHigh = LunarFlow.selectedSurface,
+    surfaceContainerHighest = LunarFlow.pressedSurface,
     onSurface = LunarFlow.foreground,
     onSurfaceVariant = LunarFlow.muted,
     outline = LunarFlow.border,

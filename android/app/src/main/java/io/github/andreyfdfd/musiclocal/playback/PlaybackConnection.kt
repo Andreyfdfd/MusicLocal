@@ -7,11 +7,11 @@ import android.os.Handler
 import android.os.Looper
 import android.util.Log
 import androidx.media3.common.C
+import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.ListenableFuture
-import io.github.andreyfdfd.musiclocal.storage.LocalTrack
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -28,6 +28,7 @@ data class PlaybackState(
     val currentUri: String? = null,
     val portableMediaId: String? = null,
     val title: String? = null,
+    val artist: String? = null,
     val positionMs: Long = 0,
     val durationMs: Long? = null,
     val status: PlaybackStatus = PlaybackStatus.Idle,
@@ -93,9 +94,8 @@ internal class PlaybackConnection(private val context: Context, private val scop
         }, { Handler(Looper.getMainLooper()).post(it) })
     }
 
-    fun play(tracks: List<LocalTrack>, index: Int) {
+    fun play(queue: List<MediaItem>, index: Int) {
         val player = controller?.takeIf { mutableState.value.canSelectTrack } ?: return
-        val queue = tracks.map { it.toQueueTrack().mediaItem() }
         player.setMediaItems(queue, index, 0)
         player.prepare()
         player.play()
@@ -123,6 +123,11 @@ internal class PlaybackConnection(private val context: Context, private val scop
 
     fun next() {
         if (mutableState.value.hasNext) controller?.seekToNextMediaItem()
+    }
+
+    fun seek(positionMs: Long) {
+        val player = controller?.takeIf { mutableState.value.canSeek } ?: return
+        player.seekTo(positionMs.coerceAtLeast(0))
     }
 
     fun toggleShuffle() {
@@ -168,6 +173,7 @@ internal class PlaybackConnection(private val context: Context, private val scop
             currentUri = item?.mediaId,
             portableMediaId = item?.portableMediaId,
             title = player.mediaMetadata.title?.toString(),
+            artist = player.mediaMetadata.artist?.toString(),
             positionMs = player.currentPosition.coerceAtLeast(0),
             durationMs = player.duration.takeUnless { it == C.TIME_UNSET },
             status = when (player.playbackState) {

@@ -1,0 +1,83 @@
+package io.github.andreyfdfd.musiclocal.storage
+
+import androidx.room.Dao
+import androidx.room.Query
+import io.github.andreyfdfd.musiclocal.library.LibraryGroup
+import io.github.andreyfdfd.musiclocal.library.LibraryTrack
+import kotlinx.coroutines.flow.Flow
+
+private const val TRACKS =
+    "SELECT t.contentUri AS `key`, t.contentUri, t.portableMediaId AS mediaId, t.title, t.artist, t.album, " +
+        "(f.mediaId IS NOT NULL) AS favorite FROM tracks t LEFT JOIN favorites f ON f.mediaId = t.portableMediaId " +
+        "WHERE t.available = 1"
+private const val ORDER =
+    " ORDER BY CASE :sort WHEN 'Artist' THEN t.artistKey WHEN 'Album' THEN t.albumKey ELSE t.titleKey END, " +
+        "CASE WHEN :sort = 'Album' THEN t.albumArtistKey ELSE '' END, " +
+        "CASE WHEN :sort = 'Album' THEN t.trackNumber ELSE NULL END, t.titleKey, t.contentUri"
+private const val TRACK_SEARCH =
+    " AND (t.titleKey LIKE :pattern ESCAPE '\\' OR t.artistKey LIKE :pattern ESCAPE '\\' " +
+        "OR t.albumKey LIKE :pattern ESCAPE '\\')"
+private const val ALBUMS =
+    "SELECT albumKey AS `key`, albumArtistKey AS qualifier, MIN(album) AS title, " +
+        "MIN(COALESCE(albumArtist, artist)) AS subtitle, COUNT(*) AS trackCount " +
+        "FROM tracks WHERE available = 1 AND albumKey <> ''"
+private const val ARTISTS =
+    "SELECT artistKey AS `key`, '' AS qualifier, MIN(artist) AS title, NULL AS subtitle, COUNT(*) AS trackCount " +
+        "FROM tracks WHERE available = 1 AND artistKey <> ''"
+private const val ALBUM_ORDER = " GROUP BY albumKey, albumArtistKey ORDER BY albumKey, albumArtistKey"
+private const val ARTIST_ORDER = " GROUP BY artistKey ORDER BY artistKey"
+private const val REPRESENTATIVE =
+    " LEFT JOIN tracks t ON t.contentUri = (SELECT a.contentUri FROM tracks a " +
+        "WHERE a.available = 1 AND a.portableMediaId = s.mediaId ORDER BY a.contentUri LIMIT 1)"
+private const val SAVED_TRACK =
+    "SELECT s.mediaId AS `key`, t.contentUri, s.mediaId, COALESCE(t.title, s.title) AS title, " +
+        "CASE WHEN t.contentUri IS NULL THEN s.artist ELSE t.artist END AS artist, t.album, "
+
+@Dao
+internal interface BrowseDao {
+    @Query("$TRACKS$ORDER")
+    fun allTracks(sort: String): Flow<List<LibraryTrack>>
+
+    @Query("$TRACKS$TRACK_SEARCH$ORDER")
+    fun searchTracks(pattern: String, sort: String): Flow<List<LibraryTrack>>
+
+    @Query("$ALBUMS$ALBUM_ORDER")
+    fun albums(): Flow<List<LibraryGroup>>
+
+    @Query("$ALBUMS AND (albumKey LIKE :pattern ESCAPE '\\' OR albumArtistKey LIKE :pattern ESCAPE '\\')$ALBUM_ORDER")
+    fun searchAlbums(pattern: String): Flow<List<LibraryGroup>>
+
+    @Query("$ARTISTS$ARTIST_ORDER")
+    fun artists(): Flow<List<LibraryGroup>>
+
+    @Query("$ARTISTS AND artistKey LIKE :pattern ESCAPE '\\'$ARTIST_ORDER")
+    fun searchArtists(pattern: String): Flow<List<LibraryGroup>>
+
+    @Query("""
+        SELECT genreKey AS `key`, '' AS qualifier, MIN(genre) AS title, NULL AS subtitle, COUNT(*) AS trackCount
+        FROM tracks WHERE available = 1 AND genreKey <> '' GROUP BY genreKey ORDER BY genreKey
+    """)
+    fun genres(): Flow<List<LibraryGroup>>
+
+    @Query("""
+        $TRACKS AND t.albumKey = :key AND t.albumArtistKey = :qualifier
+        ORDER BY t.trackNumber IS NULL, t.trackNumber, t.titleKey, t.contentUri
+    """)
+    fun albumTracks(key: String, qualifier: String): Flow<List<LibraryTrack>>
+
+    @Query("$TRACKS AND t.artistKey = :key$ORDER")
+    fun artistTracks(key: String, sort: String): Flow<List<LibraryTrack>>
+
+    @Query("$TRACKS AND t.genreKey = :key$ORDER")
+    fun genreTracks(key: String, sort: String): Flow<List<LibraryTrack>>
+
+    @Query("${SAVED_TRACK}1 AS favorite FROM favorites s$REPRESENTATIVE ORDER BY COALESCE(t.titleKey, lower(s.title)), s.mediaId")
+    fun favorites(): Flow<List<LibraryTrack>>
+
+    @Query("""
+        ${SAVED_TRACK}(f.mediaId IS NOT NULL) AS favorite FROM playlist_entries s
+        $REPRESENTATIVE LEFT JOIN favorites f ON f.mediaId = s.mediaId
+        WHERE s.playlistId = :id ORDER BY s.position, s.mediaId
+    """)
+    fun playlistTracks(id: String): Flow<List<LibraryTrack>>
+}

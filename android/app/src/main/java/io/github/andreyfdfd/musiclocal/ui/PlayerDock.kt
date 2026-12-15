@@ -1,0 +1,221 @@
+package io.github.andreyfdfd.musiclocal.ui
+
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.SheetValue
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.rememberBottomSheetState
+import androidx.compose.material3.rememberSliderState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.github.andreyfdfd.musiclocal.R
+import io.github.andreyfdfd.musiclocal.playback.PlaybackConnection
+import io.github.andreyfdfd.musiclocal.playback.PlaybackState
+import io.github.andreyfdfd.musiclocal.playback.PlaybackStatus
+import io.github.andreyfdfd.musiclocal.playback.RepeatMode
+
+@Composable
+internal fun PlayerDock(playback: PlaybackConnection) {
+    val state by playback.state.collectAsStateWithLifecycle()
+    var expanded by rememberSaveable { mutableStateOf(false) }
+    Surface(color = LunarFlow.surface) {
+        Column(Modifier.fillMaxWidth().navigationBarsPadding()) {
+            HorizontalDivider(color = LunarFlow.border)
+            if (state.currentUri != null) {
+                val duration = state.durationMs?.takeIf { it > 0 }
+                if (duration != null) key(state.currentUri) {
+                    val progress = animateFloatAsState(
+                        (state.positionMs.toFloat() / duration).coerceIn(0f, 1f),
+                        animationSpec = tween(150), label = "playback position",
+                    )
+                    LinearProgressIndicator(progress = { progress.value }, modifier = Modifier.fillMaxWidth())
+                }
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Row(
+                        Modifier.weight(1f)
+                            .clickable(role = Role.Button, onClickLabel = stringResource(R.string.open_player)) { expanded = true }
+                            .heightIn(min = 56.dp).padding(start = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        MusicTile(Glyph.Album, true)
+                        Column(Modifier.weight(1f)) {
+                            PlayerTitles(state)
+                        }
+                        LunarGlyph(Glyph.Expand, LunarFlow.muted)
+                    }
+                    PlayButton(state, playback::toggle)
+                    GlyphButton(Glyph.Next, stringResource(R.string.next), playback::next, enabled = state.hasNext)
+                }
+            } else {
+                val label = if (state.connectionFailed) R.string.connection_error else R.string.no_selection
+                Text(
+                    stringResource(label), modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                    color = LunarFlow.muted, style = MaterialTheme.typography.bodyMedium,
+                )
+            }
+        }
+    }
+    if (expanded && state.currentUri != null) ListeningSheet(state, playback) { expanded = false }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ListeningSheet(state: PlaybackState, playback: PlaybackConnection, onClose: () -> Unit) {
+    val sheet = rememberBottomSheetState(
+        initialValue = SheetValue.Hidden,
+        enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded),
+    )
+    ModalBottomSheet(onDismissRequest = onClose, sheetState = sheet, containerColor = LunarFlow.deepBackground) {
+        Column(
+            Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(start = 24.dp, end = 24.dp, bottom = 24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    stringResource(R.string.now_playing), modifier = Modifier.weight(1f).semantics { heading() },
+                    style = MaterialTheme.typography.titleLarge,
+                )
+                GlyphButton(Glyph.Close, stringResource(R.string.close_player), onClose)
+            }
+            Box(
+                Modifier.size(156.dp).background(LunarFlow.background, CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                Image(
+                    painterResource(R.drawable.local_music_moon), null,
+                    Modifier.size(136.dp).graphicsLayer { blendMode = BlendMode.Screen },
+                )
+            }
+            Column(Modifier.fillMaxWidth()) { PlayerTitles(state) }
+            val duration = state.durationMs?.takeIf { it > 0 }
+            if (duration != null) key(state.currentUri) {
+                val fraction = (state.positionMs.toFloat() / duration).coerceIn(0f, 1f)
+                val slider = rememberSliderState(value = fraction)
+                LaunchedEffect(slider, fraction) {
+                    if (!slider.isDragging) slider.value = fraction
+                }
+                val label = stringResource(R.string.seek_position)
+                Slider(
+                    state = slider,
+                    onValueChange = { slider.value = it },
+                    onValueChangeFinished = { playback.seek((slider.value * duration).toLong()) },
+                    enabled = state.canSeek,
+                    modifier = Modifier.semantics { contentDescription = label },
+                )
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text(timeLabel((slider.value * duration).toLong()), color = LunarFlow.muted)
+                    Text(timeLabel(duration), color = LunarFlow.muted)
+                }
+            }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                GlyphButton(Glyph.Previous, stringResource(R.string.previous), playback::previous, enabled = state.hasPrevious)
+                PlayButton(state, playback::toggle)
+                GlyphButton(Glyph.Next, stringResource(R.string.next), playback::next, enabled = state.hasNext)
+            }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(
+                    selected = state.shuffleEnabled, onClick = playback::toggleShuffle, enabled = state.canShuffle,
+                    leadingIcon = { LunarGlyph(Glyph.Shuffle, LunarFlow.muted) },
+                    label = { Text(stringResource(if (state.shuffleEnabled) R.string.shuffle_on else R.string.shuffle_off)) },
+                )
+                val repeat = when (state.repeatMode) {
+                    RepeatMode.Off -> R.string.repeat_off
+                    RepeatMode.One -> R.string.repeat_one
+                    RepeatMode.All -> R.string.repeat_all
+                }
+                FilterChip(
+                    selected = state.repeatMode != RepeatMode.Off, onClick = playback::cycleRepeat, enabled = state.canRepeat,
+                    leadingIcon = { LunarGlyph(Glyph.Repeat, LunarFlow.muted) }, label = { Text(stringResource(repeat)) },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PlayerTitles(state: PlaybackState) {
+    Text(
+        state.title ?: stringResource(R.string.no_selection),
+        style = MaterialTheme.typography.bodyLarge,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+    )
+    val label = when {
+        state.playbackErrorCode != null -> stringResource(R.string.playback_error)
+        state.status == PlaybackStatus.Buffering -> stringResource(R.string.buffering)
+        else -> state.artist ?: stringResource(R.string.unknown_artist)
+    }
+    Text(
+        label, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall,
+        color = if (state.playbackErrorCode == null) LunarFlow.muted else LunarFlow.danger,
+    )
+}
+
+@Composable
+private fun PlayButton(state: PlaybackState, onClick: () -> Unit) {
+    val description = stringResource(if (state.wantsPlay) R.string.pause else R.string.play)
+    IconButton(
+        onClick = onClick, enabled = state.canToggle,
+        modifier = Modifier.semantics { contentDescription = description },
+    ) {
+        Box(Modifier.size(42.dp).background(LunarFlow.accent, CircleShape), contentAlignment = Alignment.Center) {
+            LunarGlyph(if (state.wantsPlay) Glyph.Pause else Glyph.Play, LunarFlow.deepBackground)
+        }
+    }
+}
+
+private fun timeLabel(position: Long): String {
+    val seconds = position / 1_000
+    return "${seconds / 60}:${(seconds % 60).toString().padStart(2, '0')}"
+}

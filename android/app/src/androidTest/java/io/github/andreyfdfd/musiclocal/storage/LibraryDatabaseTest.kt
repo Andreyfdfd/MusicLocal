@@ -5,6 +5,7 @@ import android.database.sqlite.SQLiteException
 import androidx.room.Room
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import io.github.andreyfdfd.musiclocal.library.withLibraryKeys
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -97,7 +98,7 @@ class LibraryDatabaseTest {
                 db.version = 1
             }
             Room.databaseBuilder(context, LibraryDatabase::class.java, name).build().useDatabase { db ->
-                assertEquals(listOf(original.copy(volumeName = null)), db.tracks().snapshot())
+                assertEquals(listOf(original.copy(volumeName = null).withLibraryKeys()), db.tracks().snapshot())
                 assertTrue(db.tracks().observeAll().first().single().available)
             }
         } finally {

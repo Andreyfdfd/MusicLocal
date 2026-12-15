@@ -5,19 +5,29 @@ import android.content.ContentUris
 import android.content.Context
 import android.content.pm.PackageManager
 import android.database.Cursor
+import android.media.MediaMetadataRetriever
 import android.os.Build
 import android.os.SystemClock
 import android.provider.MediaStore
 import android.provider.MediaStore.Audio.Media
 import android.util.Log
 import androidx.core.net.toUri
+import io.github.andreyfdfd.musiclocal.storage.BrowseDao
+import io.github.andreyfdfd.musiclocal.storage.Favorite
 import io.github.andreyfdfd.musiclocal.storage.LocalTrack
+import io.github.andreyfdfd.musiclocal.storage.Playlist
 import io.github.andreyfdfd.musiclocal.storage.TrackDao
+import io.github.andreyfdfd.musiclocal.storage.UserLibraryDao
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import java.io.IOException
+import java.util.UUID
 
 internal val audioPermission: String
     get() = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -41,16 +51,21 @@ internal fun classifyAudioMatches(tracks: List<LocalTrack>): AudioMatch = when (
     else -> AudioMatch.Ambiguous(tracks)
 }
 
-class AudioLibrary(private val context: Context, private val dao: TrackDao) {
-    val tracks = dao.observeAll()
+internal class AudioLibrary(
+    private val context: Context,
+    private val dao: TrackDao,
+    private val browse: BrowseDao,
+    private val userLibrary: UserLibraryDao,
+) {
+    val playlists = userLibrary.playlists()
     private val scanLock = Mutex()
     private val resolver = context.contentResolver
 
     suspend fun refresh() = scanLock.withLock {
         val start = SystemClock.elapsedRealtime()
-        val previous = dao.snapshot().associateBy(LocalTrack::contentUri)
         val (indexed, volumes) = withContext(Dispatchers.IO) {
             checkPermission()
+            val previous = dao.snapshot().associateBy(LocalTrack::contentUri)
             val volumes = mountedVolumes()
             val indexed = readMediaStore().map { track ->
                 ensureActive()
@@ -60,8 +75,8 @@ class AudioLibrary(private val context: Context, private val dao: TrackDao) {
                         it.sizeBytes == track.sizeBytes &&
                         it.modifiedSeconds == track.modifiedSeconds &&
                         it.generationModified == track.generationModified
-                }?.portableMediaId
-                val id = cached ?: when (val identity = resolver.identifyAudio(track.contentUri.toUri())) {
+                }
+                val id = cached?.portableMediaId ?: when (val identity = resolver.identifyAudio(track.contentUri.toUri())) {
                     is AudioIdentity.Identified -> identity.mediaId
                     AudioIdentity.AccessDenied -> {
                         checkPermission()
@@ -69,7 +84,16 @@ class AudioLibrary(private val context: Context, private val dao: TrackDao) {
                     }
                     AudioIdentity.Unreadable -> null
                 }
-                track.copy(portableMediaId = id)
+                val metadata = if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+                    if (cached?.legacyTagsRead == true) {
+                        track.copy(albumArtist = cached.albumArtist, genre = cached.genre, legacyTagsRead = true)
+                    } else {
+                        readLegacyTags(track)
+                    }
+                } else {
+                    track
+                }
+                metadata.copy(portableMediaId = id).withLibraryKeys()
             }
             check(mountedVolumes() == volumes) { "MediaStore volumes changed during scan" }
             indexed to volumes
@@ -77,6 +101,67 @@ class AudioLibrary(private val context: Context, private val dao: TrackDao) {
         checkPermission()
         val changes = dao.reconcile(indexed, volumes)
         Log.i("MusicLocal", "Index: ${indexed.size} scanned, $changes, ${SystemClock.elapsedRealtime() - start} ms")
+    }
+
+    fun observe(request: LibraryRequest): Flow<LibraryContent> {
+        val sort = request.sort.name
+        if (request.searching) {
+            val pattern = searchPattern(request.query)
+            return combine(
+                browse.searchTracks(pattern, sort), browse.searchAlbums(pattern), browse.searchArtists(pattern)
+            ) { tracks, albums, artists -> LibraryContent(tracks = tracks, albums = albums, artists = artists) }
+        }
+        return when (val page = request.page) {
+            is LibraryPage.Section -> when (page.section) {
+                LibrarySection.Tracks -> browse.allTracks(sort).map { LibraryContent(tracks = it) }
+                LibrarySection.Albums -> browse.albums().map { LibraryContent(albums = it) }
+                LibrarySection.Artists -> browse.artists().map { LibraryContent(artists = it) }
+                LibrarySection.Genres -> browse.genres().map { LibraryContent(genres = it) }
+                LibrarySection.Favorites -> browse.favorites().map { LibraryContent(tracks = it) }
+                LibrarySection.Playlists -> playlists.map { LibraryContent(playlists = it) }
+            }
+            is LibraryPage.Group -> {
+                val group = page.group
+                val tracks = when (page.kind) {
+                    GroupKind.Album -> browse.albumTracks(group.key, group.qualifier)
+                    GroupKind.Artist -> browse.artistTracks(group.key, sort)
+                    GroupKind.Genre -> browse.genreTracks(group.key, sort)
+                }
+                tracks.map { LibraryContent(tracks = it) }
+            }
+            is LibraryPage.Playlist -> combine(
+                userLibrary.playlist(page.id), browse.playlistTracks(page.id)
+            ) { playlist, tracks -> LibraryContent(tracks = tracks, playlist = playlist) }
+        }
+    }
+
+    suspend fun toggleFavorite(track: LibraryTrack) = userLibrary.toggleFavorite(track.reference())
+
+    suspend fun createPlaylist(name: String, firstTrack: LibraryTrack?) {
+        val title = playlistName(name)
+        val id = UUID.randomUUID().toString().replace("-", "")
+        userLibrary.create(Playlist(id, title, searchKey(title)), firstTrack?.reference())
+    }
+
+    suspend fun renamePlaylist(id: String, name: String) {
+        val title = playlistName(name)
+        userLibrary.rename(id, title, searchKey(title))
+    }
+
+    suspend fun deletePlaylist(id: String) = userLibrary.deletePlaylist(id)
+
+    suspend fun addToPlaylist(id: String, track: LibraryTrack) = userLibrary.addTrack(id, track.reference())
+
+    suspend fun removeFromPlaylist(id: String, track: LibraryTrack) =
+        userLibrary.removeTrack(id, checkNotNull(track.mediaId))
+
+    suspend fun moveInPlaylist(id: String, track: LibraryTrack, up: Boolean) =
+        userLibrary.moveTrack(id, checkNotNull(track.mediaId), up)
+
+    private fun LibraryTrack.reference() = Favorite(checkNotNull(mediaId), title, artist)
+
+    private fun playlistName(value: String) = value.trim().also {
+        require(it.isNotBlank() && it.codePointCount(0, it.length) <= 160)
     }
 
     /** Multiple readable candidates remain unresolved for a future importer. */
@@ -99,9 +184,12 @@ class AudioLibrary(private val context: Context, private val dao: TrackDao) {
     private fun readMediaStore(): List<LocalTrack> {
         val projection = mutableListOf(
             Media._ID, Media.TITLE, Media.ARTIST, Media.DISPLAY_NAME, Media.SIZE, Media.DATE_MODIFIED,
+            Media.ALBUM, Media.TRACK,
         )
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) projection += Media.VOLUME_NAME
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) projection += Media.GENERATION_MODIFIED
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            projection += listOf(Media.GENERATION_MODIFIED, Media.ALBUM_ARTIST, Media.GENRE)
+        }
 
         val cursor = checkNotNull(
             resolver.query(Media.EXTERNAL_CONTENT_URI, projection.toTypedArray(), null, null, null)
@@ -114,6 +202,10 @@ class AudioLibrary(private val context: Context, private val dao: TrackDao) {
             val nameColumn = it.getColumnIndexOrThrow(Media.DISPLAY_NAME)
             val sizeColumn = it.getColumnIndexOrThrow(Media.SIZE)
             val modifiedColumn = it.getColumnIndexOrThrow(Media.DATE_MODIFIED)
+            val albumColumn = it.getColumnIndexOrThrow(Media.ALBUM)
+            val trackColumn = it.getColumnIndexOrThrow(Media.TRACK)
+            val albumArtistColumn = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) it.getColumnIndexOrThrow(Media.ALBUM_ARTIST) else -1
+            val genreColumn = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) it.getColumnIndexOrThrow(Media.GENRE) else -1
             val volumeColumn = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 it.getColumnIndexOrThrow(Media.VOLUME_NAME)
             } else {
@@ -133,8 +225,7 @@ class AudioLibrary(private val context: Context, private val dao: TrackDao) {
                     val title = it.getString(titleColumn)?.takeIf(String::isNotBlank)
                         ?: it.getString(nameColumn)?.takeIf(String::isNotBlank)
                         ?: uri.lastPathSegment.orEmpty()
-                    val artist = it.getString(artistColumn)
-                        ?.takeIf { value -> value.isNotBlank() && value != "<unknown>" }
+                    val artist = it.tag(artistColumn)
                     add(
                         LocalTrack(
                             contentUri = uri.toString(),
@@ -144,6 +235,10 @@ class AudioLibrary(private val context: Context, private val dao: TrackDao) {
                             sizeBytes = it.nonNegativeLong(sizeColumn),
                             modifiedSeconds = it.nonNegativeLong(modifiedColumn),
                             generationModified = it.nonNegativeLong(generationColumn),
+                            album = it.tag(albumColumn),
+                            albumArtist = it.tag(albumArtistColumn),
+                            genre = it.tag(genreColumn),
+                            trackNumber = it.nonNegativeLong(trackColumn)?.toInt()?.takeIf { number -> number > 0 },
                         )
                     )
                 }
@@ -153,4 +248,30 @@ class AudioLibrary(private val context: Context, private val dao: TrackDao) {
 
     private fun Cursor.nonNegativeLong(column: Int): Long? =
         if (column >= 0 && !isNull(column)) getLong(column).takeIf { it >= 0 } else null
+
+    private fun Cursor.tag(column: Int): String? =
+        if (column < 0) null else getString(column).knownTag()
+
+    private fun String?.knownTag() = this?.trim()?.takeIf { it.isNotBlank() && it != "<unknown>" }
+
+    private fun readLegacyTags(track: LocalTrack): LocalTrack {
+        val retriever = MediaMetadataRetriever()
+        return try {
+            retriever.setDataSource(context, track.contentUri.toUri())
+            track.copy(
+                albumArtist = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUMARTIST).knownTag(),
+                genre = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_GENRE).knownTag(),
+                legacyTagsRead = true,
+            )
+        } catch (_: RuntimeException) {
+            checkPermission()
+            track
+        } finally {
+            try {
+                retriever.release()
+            } catch (_: IOException) {
+                // The indexed fields remain usable if an older device cannot close the retriever cleanly.
+            }
+        }
+    }
 }

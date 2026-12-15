@@ -1,123 +1,278 @@
 package io.github.andreyfdfd.musiclocal.ui
 
-import androidx.compose.foundation.Canvas
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.andreyfdfd.musiclocal.R
-import io.github.andreyfdfd.musiclocal.playback.PlaybackState
-import io.github.andreyfdfd.musiclocal.playback.PlaybackStatus
-import io.github.andreyfdfd.musiclocal.playback.RepeatMode
-import io.github.andreyfdfd.musiclocal.storage.LocalTrack
-
-internal enum class LibraryStatus { Loading, PermissionRequired, Error, Ready }
+import io.github.andreyfdfd.musiclocal.library.GroupKind
+import io.github.andreyfdfd.musiclocal.library.LibraryContent
+import io.github.andreyfdfd.musiclocal.library.LibraryPage
+import io.github.andreyfdfd.musiclocal.library.LibraryRequest
+import io.github.andreyfdfd.musiclocal.library.LibrarySection
+import io.github.andreyfdfd.musiclocal.library.LibraryStatus
+import io.github.andreyfdfd.musiclocal.library.LibraryViewModel
+import io.github.andreyfdfd.musiclocal.library.PlaylistDialog
+import io.github.andreyfdfd.musiclocal.library.TrackSelection
+import io.github.andreyfdfd.musiclocal.library.TrackSort
 
 @Composable
-internal fun MusicHome(
-    status: LibraryStatus,
-    tracks: List<LocalTrack>,
-    playback: PlaybackState,
-    onPermission: () -> Unit,
-    onSettings: () -> Unit,
-    onRefresh: () -> Unit,
-    onPlay: (Int) -> Unit,
-    onToggle: () -> Unit,
-    onPrevious: () -> Unit,
-    onNext: () -> Unit,
-    onShuffle: () -> Unit,
-    onRepeat: () -> Unit,
-) {
+internal fun MusicHome(model: LibraryViewModel, onPermission: () -> Unit, onSettings: () -> Unit) {
+    val request by model.request.collectAsStateWithLifecycle()
+    val result by model.result.collectAsStateWithLifecycle()
+    val status by model.status.collectAsStateWithLifecycle()
+    val selection by model.selection.collectAsStateWithLifecycle()
+    val content = result.takeIf { it.request == request }?.content
+    val isSection = request.page is LibraryPage.Section
+    val snackbar = remember { SnackbarHostState() }
+    val resources = LocalResources.current
+    LaunchedEffect(model, snackbar, resources) {
+        model.messages.collect { snackbar.showSnackbar(resources.getString(it)) }
+    }
+    BackHandler(enabled = !isSection || request.query.isNotEmpty(), onBack = model::back)
     Scaffold(
-        bottomBar = {
-            PlayerBar(playback, onToggle, onPrevious, onNext, onShuffle, onRepeat)
-        },
+        bottomBar = { PlayerDock(model.playback) },
+        snackbarHost = { SnackbarHost(snackbar) },
     ) { insets ->
-        LazyColumn(
-            modifier = Modifier.fillMaxSize().padding(insets).consumeWindowInsets(insets),
-            contentPadding = PaddingValues(LunarFlow.medium),
-            verticalArrangement = Arrangement.spacedBy(LunarFlow.small),
-        ) {
-            item { LunarHero() }
-
-            item {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        stringResource(R.string.library),
-                        style = MaterialTheme.typography.titleLarge,
-                        modifier = Modifier.weight(1f),
-                    )
-                    if (status == LibraryStatus.Ready || status == LibraryStatus.Error) {
-                        TextButton(onClick = onRefresh) { Text(stringResource(R.string.refresh)) }
-                    }
+        BoxWithConstraints(Modifier.fillMaxSize().padding(insets).consumeWindowInsets(insets)) {
+            val wide = maxWidth >= 700.dp && maxHeight >= 490.dp
+            val short = maxHeight < 430.dp
+            Row(Modifier.fillMaxSize()) {
+                if (wide) {
+                    SectionRail(request.section, model::select)
                 }
-            }
-
-            when (status) {
-                LibraryStatus.PermissionRequired -> item {
-                    LibraryMessage(R.string.permission_title, R.string.permission_body) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(LunarFlow.small)) {
-                            Button(onClick = onPermission) { Text(stringResource(R.string.allow_audio)) }
-                            TextButton(onClick = onSettings) { Text(stringResource(R.string.settings)) }
+                Column(Modifier.weight(1f).fillMaxHeight()) {
+                    LibraryHeader(
+                        request, content, status, wide, short, model, Modifier.fillMaxWidth()
+                    )
+                    val personal = !request.searching && request.page.keepsUserDataVisible()
+                    val denied = status == LibraryStatus.PermissionRequired
+                    val visible = if (denied && !personal) null else content
+                    key(request.page, request.query) {
+                        LazyColumn(
+                            modifier = Modifier.fillMaxSize(),
+                            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            if (denied) item(key = "permission", contentType = "message") {
+                                LibraryMessage(R.string.permission_title, R.string.permission_body) {
+                                    FlowRow(horizontalArrangement = Arrangement.spacedBy(LunarFlow.small)) {
+                                        Button(onClick = onPermission) { Text(stringResource(R.string.allow_audio)) }
+                                        TextButton(onClick = onSettings) { Text(stringResource(R.string.settings)) }
+                                    }
+                                }
+                            }
+                            if (status == LibraryStatus.Error || result.failed) item(key = "error", contentType = "message") {
+                                LibraryMessage(R.string.library_error) {
+                                    TextButton(onClick = model::refresh) { Text(stringResource(R.string.refresh)) }
+                                }
+                            }
+                            if (status == LibraryStatus.Loading && visible?.isEmpty != false) {
+                                item(key = "loading", contentType = "message") {
+                                    LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 8.dp))
+                                    Text(stringResource(R.string.loading), modifier = Modifier.padding(vertical = 12.dp))
+                                }
+                            } else if (visible?.isEmpty == true && !result.failed) {
+                                item(key = "empty", contentType = "message") {
+                                    LibraryEmpty(request, visible, model)
+                                }
+                            }
+                            if (visible != null) {
+                                BrowseRows(visible, request, selection, !denied, model)
+                            }
                         }
                     }
                 }
-                LibraryStatus.Loading -> item { LibraryMessage(R.string.loading) }
-                LibraryStatus.Error -> item { LibraryMessage(R.string.library_error) }
-                LibraryStatus.Ready -> if (tracks.isEmpty()) {
-                    item { LibraryMessage(R.string.empty, R.string.empty_body) }
-                }
             }
+        }
+    }
+    PlaylistDialogs(model)
+}
 
-            if (status == LibraryStatus.Ready || status == LibraryStatus.Error) {
-                itemsIndexed(tracks, key = { _, track -> track.contentUri }) { index, track ->
-                    TrackRow(track, track.contentUri == playback.currentUri, playback.canSelectTrack) {
-                        onPlay(index)
-                    }
-                }
+@Composable
+private fun LibraryHeader(
+    request: LibraryRequest,
+    content: LibraryContent?,
+    status: LibraryStatus,
+    wide: Boolean,
+    short: Boolean,
+    model: LibraryViewModel,
+    modifier: Modifier,
+) {
+    val page = request.page
+    val showHero = !short && page == LibraryPage.Section(LibrarySection.Tracks) && !request.searching
+    Column(modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp)) {
+        AnimatedVisibility(
+            visible = showHero,
+            enter = expandVertically(tween(160)) + fadeIn(tween(140)),
+            exit = shrinkVertically(tween(140)) + fadeOut(tween(100)),
+        ) { LunarHero() }
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = 48.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (page !is LibraryPage.Section) {
+                GlyphButton(Glyph.Back, stringResource(R.string.back), model::back)
             }
+            if (!showHero) {
+                val title = when (page) {
+                    is LibraryPage.Section -> stringResource(if (request.searching) R.string.search else sectionLabel(page.section))
+                    is LibraryPage.Group -> page.group.title
+                    is LibraryPage.Playlist -> content?.playlist?.name ?: stringResource(R.string.playlists)
+                }
+                Text(
+                    title,
+                    modifier = Modifier.weight(1f).semantics { heading() },
+                    style = MaterialTheme.typography.titleLarge,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            } else {
+                Text(
+                    stringResource(R.string.all_tracks),
+                    modifier = Modifier.weight(1f).semantics { heading() },
+                    style = MaterialTheme.typography.titleLarge,
+                )
+            }
+            when (page) {
+                is LibraryPage.Playlist -> content?.playlist?.let { PlaylistMenu(it, model) }
+                is LibraryPage.Section -> if (page.section == LibrarySection.Playlists && !request.searching) {
+                    GlyphButton(Glyph.Add, stringResource(R.string.create_playlist), { model.showDialog(PlaylistDialog.Edit()) })
+                }
+                is LibraryPage.Group -> Unit
+            }
+            if (request.canSort()) SortMenu(request.sort, model::sort)
+            if (page is LibraryPage.Section && status != LibraryStatus.PermissionRequired) {
+                GlyphButton(Glyph.Refresh, stringResource(R.string.refresh), model::refresh)
+            }
+        }
+        if (page is LibraryPage.Section) {
+            SearchField(request.query, model::search)
+            if (!wide) SectionChips(request.section, model::select)
+        } else if (page is LibraryPage.Group && page.group.subtitle != null) {
+            Text(
+                page.group.subtitle,
+                style = MaterialTheme.typography.bodyMedium,
+                color = LunarFlow.muted,
+                modifier = Modifier.padding(start = 48.dp, bottom = 4.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun SearchField(query: String, onChange: (String) -> Unit) {
+    val keyboard = LocalSoftwareKeyboardController.current
+    OutlinedTextField(
+        value = query,
+        onValueChange = onChange,
+        modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
+        label = { Text(stringResource(R.string.search_library)) },
+        leadingIcon = { LunarGlyph(Glyph.Search, LunarFlow.muted) },
+        trailingIcon = if (query.isNotEmpty()) {
+            { GlyphButton(Glyph.Close, stringResource(R.string.clear_search), { onChange("") }) }
+        } else null,
+        shape = RoundedCornerShape(LunarFlow.cardRadius),
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+        keyboardActions = KeyboardActions(onSearch = { keyboard?.hide() }),
+        singleLine = true,
+    )
+}
+
+@Composable
+private fun SectionChips(selected: LibrarySection, onSelect: (LibrarySection) -> Unit) {
+    val focus = LocalFocusManager.current
+    FlowRow(
+        Modifier.fillMaxWidth().padding(top = 2.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        LibrarySection.entries.forEach { section ->
+            FilterChip(
+                selected = section == selected,
+                onClick = { focus.clearFocus(); onSelect(section) },
+                label = { Text(stringResource(sectionLabel(section))) },
+            )
+        }
+    }
+}
+
+@Composable
+private fun SectionRail(selected: LibrarySection, onSelect: (LibrarySection) -> Unit) {
+    val focus = LocalFocusManager.current
+    NavigationRail(containerColor = LunarFlow.deepBackground, modifier = Modifier.fillMaxHeight()) {
+        LibrarySection.entries.forEach { section ->
+            NavigationRailItem(
+                selected = section == selected,
+                onClick = { focus.clearFocus(); onSelect(section) },
+                icon = { LunarGlyph(sectionGlyph(section), if (section == selected) LunarFlow.accent else LunarFlow.muted) },
+                label = { Text(stringResource(sectionLabel(section))) },
+            )
         }
     }
 }
@@ -125,220 +280,156 @@ internal fun MusicHome(
 @Composable
 private fun LunarHero() {
     val shape = RoundedCornerShape(LunarFlow.heroRadius)
-    Box(
-        Modifier.fillMaxWidth()
-            .clip(shape)
-            .background(LunarFlow.deepBackground)
-            .border(1.dp, LunarFlow.border, shape)
-            .heightIn(min = 200.dp),
+    BoxWithConstraints(
+        Modifier.fillMaxWidth().heightIn(min = 132.dp).clip(shape).background(LunarFlow.deepBackground)
+            .border(1.dp, LunarFlow.border, shape),
         contentAlignment = Alignment.CenterStart,
     ) {
         Image(
-            painter = painterResource(R.drawable.local_music_moon),
-            contentDescription = null,
-            modifier = Modifier.align(Alignment.CenterEnd)
-                .padding(end = LunarFlow.small)
-                .size(160.dp)
+            painterResource(R.drawable.local_music_moon), null,
+            Modifier.align(Alignment.CenterEnd).padding(end = 4.dp).size(minOf(maxWidth * 0.43f, 154.dp))
                 .graphicsLayer { blendMode = BlendMode.Screen },
         )
-        Column(Modifier.fillMaxWidth(0.64f).padding(LunarFlow.medium)) {
-            Text(stringResource(R.string.app_name), color = LunarFlow.accent, style = MaterialTheme.typography.labelLarge)
+        Column(Modifier.fillMaxWidth(0.67f).padding(LunarFlow.medium)) {
+            Text(stringResource(R.string.app_name), style = MaterialTheme.typography.labelLarge, color = LunarFlow.accent)
             Text(
-                stringResource(R.string.hero_title),
-                style = MaterialTheme.typography.displaySmall.copy(lineHeight = 46.sp),
-            )
-            Text(
-                stringResource(R.string.hero_subtitle),
-                color = LunarFlow.muted,
-                style = MaterialTheme.typography.bodyMedium,
-                modifier = Modifier.padding(top = LunarFlow.small),
+                stringResource(R.string.library),
+                style = MaterialTheme.typography.headlineLarge,
+                modifier = Modifier.semantics { heading() },
             )
         }
     }
 }
 
-@Composable
-private fun LibraryMessage(
-    title: Int,
-    body: Int? = null,
-    actions: @Composable () -> Unit = {},
+private fun LazyListScope.BrowseRows(
+    content: LibraryContent,
+    request: LibraryRequest,
+    selection: TrackSelection,
+    canRead: Boolean,
+    model: LibraryViewModel,
 ) {
-    Surface(shape = RoundedCornerShape(LunarFlow.cardRadius)) {
+    if (request.searching && content.tracks.isNotEmpty()) {
+        item(key = "tracks-header", contentType = "heading") { GroupHeading(R.string.all_tracks) }
+    }
+    val playlist = request.page as? LibraryPage.Playlist
+    itemsIndexed(content.tracks, key = { _, track -> "track:${track.key}" }, contentType = { _, _ -> "track" }) { index, track ->
+        val focus = LocalFocusManager.current
+        val selected = selection.uri?.let { it == track.contentUri } == true || track.key == selection.mediaId
+        TrackRow(
+            track = track,
+            selected = selected,
+            playable = canRead && selection.canSelect && track.contentUri != null,
+            unavailable = !canRead || track.contentUri == null,
+            onPlay = { focus.clearFocus(); model.play(track) },
+            onFavorite = { model.toggleFavorite(track) },
+            onAdd = { model.showDialog(PlaylistDialog.Pick(track)) },
+            onRemove = playlist?.let { { model.removeFromPlaylist(it.id, track) } },
+            onMoveUp = playlist?.takeIf { index > 0 }?.let { { model.moveInPlaylist(it.id, track, true) } },
+            onMoveDown = playlist?.takeIf { index < content.tracks.lastIndex }?.let { { model.moveInPlaylist(it.id, track, false) } },
+        )
+    }
+    for ((kind, groups) in listOf(
+        GroupKind.Album to content.albums,
+        GroupKind.Artist to content.artists,
+        GroupKind.Genre to content.genres,
+    )) {
+        if (request.searching && groups.isNotEmpty()) {
+            val label = if (kind == GroupKind.Album) R.string.albums else R.string.artists
+            item(key = "group-header:$kind", contentType = "heading") { GroupHeading(label) }
+        }
+        items(groups, key = { "group:$kind:${it.key.length}:${it.key}${it.qualifier}" }, contentType = { "group" }) {
+            val focus = LocalFocusManager.current
+            GroupRow(kind, it) { focus.clearFocus(); model.openGroup(kind, it) }
+        }
+    }
+    items(content.playlists, key = { "playlist:${it.id}" }, contentType = { "group" }) {
+        PlaylistRow(it) { model.openPlaylist(it) }
+    }
+}
+
+@Composable
+private fun GroupHeading(label: Int) {
+    Text(
+        stringResource(label),
+        modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp).semantics { heading() },
+        style = MaterialTheme.typography.titleMedium,
+    )
+    HorizontalDivider(color = LunarFlow.border)
+}
+
+@Composable
+private fun LibraryEmpty(request: LibraryRequest, content: LibraryContent, model: LibraryViewModel) {
+    val section = request.page as? LibraryPage.Section
+    when {
+        request.searching -> LibraryMessage(R.string.search_empty, R.string.search_empty_body)
+        section?.section == LibrarySection.Playlists -> LibraryMessage(R.string.playlists_empty, R.string.playlists_empty_body) {
+            TextButton(onClick = { model.showDialog(PlaylistDialog.Edit()) }) { Text(stringResource(R.string.create_playlist)) }
+        }
+        section?.section == LibrarySection.Favorites -> LibraryMessage(R.string.favorites_empty, R.string.favorites_empty_body)
+        section?.section == LibrarySection.Genres -> LibraryMessage(R.string.genres_empty, R.string.genres_empty_body)
+        request.page is LibraryPage.Playlist && content.playlist == null -> LibraryMessage(R.string.playlist_missing)
+        request.page is LibraryPage.Playlist -> LibraryMessage(R.string.playlist_empty, R.string.playlist_empty_body)
+        else -> LibraryMessage(R.string.empty, R.string.empty_body)
+    }
+}
+
+@Composable
+internal fun LibraryMessage(title: Int, body: Int? = null, actions: @Composable () -> Unit = {}) {
+    Surface(shape = RoundedCornerShape(LunarFlow.cardRadius), color = LunarFlow.surface) {
         Column(
             Modifier.fillMaxWidth().padding(LunarFlow.medium),
             verticalArrangement = Arrangement.spacedBy(LunarFlow.small),
         ) {
             Text(stringResource(title), style = MaterialTheme.typography.titleMedium)
-            if (body != null) {
-                Text(stringResource(body), color = LunarFlow.muted)
-            }
+            if (body != null) Text(stringResource(body), color = LunarFlow.muted)
             actions()
         }
     }
 }
 
 @Composable
-private fun TrackRow(track: LocalTrack, selected: Boolean, enabled: Boolean, onPlay: () -> Unit) {
-    val shape = RoundedCornerShape(LunarFlow.cardRadius)
-    val color = if (selected) LunarFlow.selectedSurface else LunarFlow.surface
-
-    Row(
-        Modifier.fillMaxWidth().clip(shape).background(color)
-            .clickable(
-                enabled = enabled,
-                role = Role.Button,
-                onClickLabel = stringResource(R.string.play),
-                onClick = onPlay,
-            )
-            .padding(LunarFlow.medium),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(LunarFlow.medium),
-    ) {
-        ControlGlyph(R.string.play, if (selected) LunarFlow.accent else LunarFlow.muted)
-        Column(Modifier.weight(1f)) {
-            Text(track.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(
-                track.artist ?: stringResource(R.string.unknown_artist),
-                color = LunarFlow.muted,
-                style = MaterialTheme.typography.bodySmall,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-    }
-}
-
-@Composable
-private fun PlayerBar(
-    playback: PlaybackState,
-    onToggle: () -> Unit,
-    onPrevious: () -> Unit,
-    onNext: () -> Unit,
-    onShuffle: () -> Unit,
-    onRepeat: () -> Unit,
-) {
-    Surface {
-        Column(Modifier.fillMaxWidth().navigationBarsPadding()) {
-            HorizontalDivider(color = LunarFlow.border)
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = LunarFlow.medium, vertical = LunarFlow.small),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(Modifier.weight(1f).padding(end = LunarFlow.small)) {
-                    Text(
-                        playback.title ?: stringResource(R.string.no_selection),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    PlaybackDetail(playback)
+private fun SortMenu(selected: TrackSort, onSort: (TrackSort) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        GlyphButton(Glyph.Sort, stringResource(R.string.sort), { open = true })
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            TrackSort.entries.forEach { sort ->
+                val label = when (sort) {
+                    TrackSort.Title -> R.string.sort_title
+                    TrackSort.Artist -> R.string.sort_artist
+                    TrackSort.Album -> R.string.sort_album
                 }
-
-                PlayerButton(R.string.previous, playback.hasPrevious, onPrevious)
-                PlayerButton(
-                    if (playback.wantsPlay) R.string.pause else R.string.play,
-                    playback.canToggle,
-                    onToggle,
-                    highlighted = true,
+                DropdownMenuItem(
+                    text = { Text(stringResource(label), color = if (sort == selected) LunarFlow.accent else LunarFlow.foreground) },
+                    onClick = { open = false; onSort(sort) },
                 )
-                PlayerButton(R.string.next, playback.hasNext, onNext)
-            }
-            if (playback.currentUri != null) {
-                Row(
-                    Modifier.fillMaxWidth().padding(horizontal = LunarFlow.medium),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    val shuffleLabel = if (playback.shuffleEnabled) R.string.shuffle_on else R.string.shuffle_off
-                    TextButton(onClick = onShuffle, enabled = playback.canShuffle) {
-                        Text(stringResource(shuffleLabel))
-                    }
-                    val repeatLabel = when (playback.repeatMode) {
-                        RepeatMode.Off -> R.string.repeat_off
-                        RepeatMode.One -> R.string.repeat_one
-                        RepeatMode.All -> R.string.repeat_all
-                    }
-                    TextButton(onClick = onRepeat, enabled = playback.canRepeat) {
-                        Text(stringResource(repeatLabel))
-                    }
-                }
             }
         }
     }
 }
 
-@Composable
-private fun PlaybackDetail(playback: PlaybackState) {
-    val error = when {
-        playback.connectionFailed -> R.string.connection_error
-        playback.playbackErrorCode != null -> R.string.playback_error
-        else -> null
-    }
-    val detail = when {
-        error != null -> stringResource(error)
-        playback.status == PlaybackStatus.Buffering -> stringResource(R.string.buffering)
-        playback.currentUri == null -> return
-        else -> {
-            val position = playback.positionMs.playbackTime()
-            val duration = playback.durationMs?.playbackTime()
-            if (duration == null) position else stringResource(R.string.playback_time, position, duration)
-        }
-    }
-    Text(
-        detail,
-        color = if (error == null) LunarFlow.muted else LunarFlow.danger,
-        style = MaterialTheme.typography.bodySmall,
-    )
+private fun LibraryPage.keepsUserDataVisible() =
+    this is LibraryPage.Playlist || this is LibraryPage.Section &&
+        (section == LibrarySection.Favorites || section == LibrarySection.Playlists)
+
+private fun LibraryRequest.canSort() =
+    searching || page == LibraryPage.Section(LibrarySection.Tracks) ||
+        (page is LibraryPage.Group && page.kind != GroupKind.Album)
+
+private fun sectionLabel(section: LibrarySection) = when (section) {
+    LibrarySection.Tracks -> R.string.all_tracks
+    LibrarySection.Albums -> R.string.albums
+    LibrarySection.Artists -> R.string.artists
+    LibrarySection.Genres -> R.string.genres
+    LibrarySection.Favorites -> R.string.favorites
+    LibrarySection.Playlists -> R.string.playlists
 }
 
-private fun Long.playbackTime(): String {
-    val seconds = this / 1_000
-    val remainder = (seconds % 60).toString().padStart(2, '0')
-    return "${seconds / 60}:$remainder"
-}
-
-@Composable
-private fun PlayerButton(label: Int, enabled: Boolean, onClick: () -> Unit, highlighted: Boolean = false) {
-    val description = stringResource(label)
-    IconButton(
-        onClick = onClick,
-        enabled = enabled,
-        modifier = Modifier.semantics { contentDescription = description },
-    ) {
-        val emphasis = highlighted && enabled
-        Box(
-            Modifier.size(40.dp).background(if (emphasis) LunarFlow.accent else Color.Transparent, CircleShape),
-            contentAlignment = Alignment.Center,
-        ) {
-            val ink = when {
-                emphasis -> LunarFlow.deepBackground
-                enabled -> LunarFlow.foreground
-                else -> LunarFlow.dim
-            }
-            ControlGlyph(label, ink)
-        }
-    }
-}
-
-@Composable
-private fun ControlGlyph(label: Int, color: Color) {
-    Canvas(Modifier.size(20.dp)) {
-        val w = size.width
-        val h = size.height
-        if (label == R.string.pause) {
-            for (left in listOf(0.28f, 0.56f)) {
-                drawRect(color, Offset(w * left, h * 0.2f), Size(w * 0.16f, h * 0.6f))
-            }
-        } else {
-            val previous = label == R.string.previous
-            val triangle = Path().apply {
-                moveTo(w * (if (previous) 0.72f else 0.24f), h * 0.17f)
-                lineTo(w * (if (previous) 0.24f else 0.76f), h * 0.5f)
-                lineTo(w * (if (previous) 0.72f else 0.24f), h * 0.83f)
-                close()
-            }
-            drawPath(triangle, color)
-            if (label == R.string.previous || label == R.string.next) {
-                drawRect(color, Offset(w * (if (previous) 0.14f else 0.76f), h * 0.17f), Size(w * 0.1f, h * 0.66f))
-            }
-        }
-    }
+private fun sectionGlyph(section: LibrarySection) = when (section) {
+    LibrarySection.Tracks -> Glyph.Note
+    LibrarySection.Albums -> Glyph.Album
+    LibrarySection.Artists -> Glyph.Artist
+    LibrarySection.Genres -> Glyph.Genre
+    LibrarySection.Favorites -> Glyph.Heart
+    LibrarySection.Playlists -> Glyph.Playlist
 }

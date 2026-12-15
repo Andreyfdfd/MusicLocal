@@ -1,0 +1,202 @@
+package io.github.andreyfdfd.musiclocal.library
+
+import android.app.Application
+import android.util.Log
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import io.github.andreyfdfd.musiclocal.MusicLocalApp
+import io.github.andreyfdfd.musiclocal.R
+import io.github.andreyfdfd.musiclocal.playback.PlaybackConnection
+import io.github.andreyfdfd.musiclocal.playback.QueueTrack
+import io.github.andreyfdfd.musiclocal.playback.mediaItem
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+internal enum class LibraryStatus { Loading, PermissionRequired, Error, Ready }
+
+internal data class LibraryResult(val request: LibraryRequest, val content: LibraryContent?, val failed: Boolean = false)
+internal data class TrackSelection(val uri: String?, val mediaId: String?, val canSelect: Boolean)
+
+internal sealed interface PlaylistDialog {
+    data class Pick(val track: LibraryTrack) : PlaylistDialog
+    data class Edit(val playlist: LibraryPlaylist? = null, val firstTrack: LibraryTrack? = null) : PlaylistDialog
+    data class Delete(val playlist: LibraryPlaylist) : PlaylistDialog
+}
+
+@OptIn(ExperimentalCoroutinesApi::class)
+internal class LibraryViewModel(application: Application) : AndroidViewModel(application) {
+    private val library = (application as MusicLocalApp).library
+    private val mutableStatus = MutableStateFlow(LibraryStatus.Loading)
+    private val mutableRequest = MutableStateFlow(LibraryRequest())
+    private val mutableDialog = MutableStateFlow<PlaylistDialog?>(null)
+    private val mutableMessages = MutableSharedFlow<Int>(extraBufferCapacity = 1)
+    private val reload = MutableStateFlow(0)
+    private var scan: Job? = null
+    private var startPlayback: Job? = null
+
+    val status = mutableStatus.asStateFlow()
+    val request = mutableRequest.asStateFlow()
+    val dialog = mutableDialog.asStateFlow()
+    val messages = mutableMessages.asSharedFlow()
+    val playlists = library.playlists.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+    val playback = PlaybackConnection(application, viewModelScope)
+    val selection = playback.state.map {
+        TrackSelection(it.currentUri, it.portableMediaId, it.canSelectTrack)
+    }.distinctUntilChanged().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), TrackSelection(null, null, false))
+
+    val result = combine(mutableRequest, reload) { requested, revision -> requested to revision }
+        .flatMapLatest { (requested, _) ->
+            flow {
+                emit(LibraryResult(requested, null))
+                if (requested.searching) delay(180)
+                emitAll(library.observe(requested).map { LibraryResult(requested, it) })
+            }.catch { error ->
+                Log.w("MusicLocal", "Could not read the library", error)
+                emit(LibraryResult(requested, null, failed = true))
+            }
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), LibraryResult(LibraryRequest(), null))
+
+    fun select(section: LibrarySection) {
+        mutableRequest.update { it.copy(section = section, page = LibraryPage.Section(section), query = "") }
+    }
+
+    fun search(query: String) {
+        mutableRequest.update { it.copy(page = LibraryPage.Section(it.section), query = query) }
+    }
+
+    fun sort(sort: TrackSort) {
+        mutableRequest.update { it.copy(sort = sort) }
+    }
+
+    fun openGroup(kind: GroupKind, group: LibraryGroup) {
+        mutableRequest.update { it.copy(page = LibraryPage.Group(kind, group)) }
+    }
+
+    fun openPlaylist(playlist: LibraryPlaylist) {
+        mutableRequest.update { it.copy(page = LibraryPage.Playlist(playlist.id)) }
+    }
+
+    fun back() {
+        mutableRequest.update {
+            if (it.page !is LibraryPage.Section) it.copy(page = LibraryPage.Section(it.section))
+            else it.copy(query = "")
+        }
+    }
+
+    fun refresh() {
+        if (!getApplication<Application>().canReadAudio()) {
+            scan?.cancel()
+            mutableStatus.value = LibraryStatus.PermissionRequired
+            return
+        }
+        if (scan?.isActive == true) return
+        if (result.value.failed) reload.update { it + 1 }
+
+        scan = viewModelScope.launch {
+            if (mutableStatus.value != LibraryStatus.Ready) mutableStatus.value = LibraryStatus.Loading
+            try {
+                library.refresh()
+                mutableStatus.value = LibraryStatus.Ready
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: SecurityException) {
+                Log.w("MusicLocal", "Audio access was denied during scan", error)
+                mutableStatus.value = LibraryStatus.PermissionRequired
+            } catch (error: RuntimeException) {
+                Log.w("MusicLocal", "Audio library scan failed", error)
+                mutableStatus.value = LibraryStatus.Error
+            }
+        }
+    }
+
+    fun play(track: LibraryTrack) {
+        val current = result.value
+        val tracks = current.content?.tracks ?: return
+        if (track.contentUri == null || current.request != mutableRequest.value) return
+        startPlayback?.cancel()
+        startPlayback = viewModelScope.launch {
+            val (items, index) = withContext(Dispatchers.Default) {
+                val songs = tracks.filter { it.contentUri != null }
+                val index = songs.indexOfFirst { it.key == track.key }
+                songs.map {
+                    QueueTrack(checkNotNull(it.contentUri), it.title, it.artist, it.mediaId).mediaItem()
+                } to index
+            }
+            if (index >= 0 && current.request == mutableRequest.value && getApplication<Application>().canReadAudio()) {
+                playback.play(items, index)
+            }
+        }
+    }
+
+    fun toggleFavorite(track: LibraryTrack) = updateLibrary { library.toggleFavorite(track) }
+
+    fun showDialog(dialog: PlaylistDialog?) {
+        mutableDialog.value = dialog
+    }
+
+    fun savePlaylist(edit: PlaylistDialog.Edit, name: String) {
+        showDialog(null)
+        updateLibrary {
+            if (edit.playlist == null) library.createPlaylist(name, edit.firstTrack)
+            else library.renamePlaylist(edit.playlist.id, name)
+        }
+    }
+
+    fun deletePlaylist(playlist: LibraryPlaylist) {
+        showDialog(null)
+        updateLibrary {
+            library.deletePlaylist(playlist.id)
+            if (mutableRequest.value.page == LibraryPage.Playlist(playlist.id)) back()
+        }
+    }
+
+    fun addToPlaylist(playlist: LibraryPlaylist, track: LibraryTrack) {
+        showDialog(null)
+        updateLibrary {
+            val added = library.addToPlaylist(playlist.id, track)
+            mutableMessages.emit(if (added) R.string.track_added else R.string.track_already_saved)
+        }
+    }
+
+    fun removeFromPlaylist(id: String, track: LibraryTrack) =
+        updateLibrary { library.removeFromPlaylist(id, track) }
+
+    fun moveInPlaylist(id: String, track: LibraryTrack, up: Boolean) =
+        updateLibrary { library.moveInPlaylist(id, track, up) }
+
+    private fun updateLibrary(action: suspend () -> Unit) {
+        viewModelScope.launch {
+            try {
+                action()
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: RuntimeException) {
+                Log.w("MusicLocal", "Could not update user library", error)
+                mutableMessages.emit(R.string.save_library_error)
+            }
+        }
+    }
+
+    override fun onCleared() {
+        playback.release()
+    }
+}

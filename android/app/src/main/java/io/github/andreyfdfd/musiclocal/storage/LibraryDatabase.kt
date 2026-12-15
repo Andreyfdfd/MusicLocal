@@ -14,7 +14,16 @@ import androidx.room.Transaction
 import androidx.room.Upsert
 import kotlinx.coroutines.flow.Flow
 
-@Entity(tableName = "tracks", indices = [Index("portableMediaId")])
+@Entity(
+    tableName = "tracks",
+    indices = [
+        Index("portableMediaId"),
+        Index(value = ["available", "titleKey"]),
+        Index(value = ["available", "albumKey", "albumArtistKey"]),
+        Index(value = ["available", "artistKey"]),
+        Index(value = ["available", "genreKey"]),
+    ],
+)
 data class LocalTrack(
     @PrimaryKey val contentUri: String,
     val title: String,
@@ -25,6 +34,16 @@ data class LocalTrack(
     val generationModified: Long? = null,
     val portableMediaId: String? = null,
     @ColumnInfo(defaultValue = "1") val available: Boolean = true,
+    val album: String? = null,
+    val albumArtist: String? = null,
+    val genre: String? = null,
+    val trackNumber: Int? = null,
+    @ColumnInfo(defaultValue = "0") val legacyTagsRead: Boolean = false,
+    @ColumnInfo(defaultValue = "''") val titleKey: String = "",
+    @ColumnInfo(defaultValue = "''") val artistKey: String = "",
+    @ColumnInfo(defaultValue = "''") val albumKey: String = "",
+    @ColumnInfo(defaultValue = "''") val albumArtistKey: String = "",
+    @ColumnInfo(defaultValue = "''") val genreKey: String = "",
 )
 
 data class IndexChanges(val added: Int, val updated: Int, val removed: Int, val unavailable: Int)
@@ -69,10 +88,15 @@ abstract class TrackDao {
 }
 
 @Database(
-    entities = [LocalTrack::class],
-    version = 2,
-    autoMigrations = [AutoMigration(from = 1, to = 2)],
+    entities = [LocalTrack::class, Favorite::class, Playlist::class, PlaylistEntry::class],
+    version = 3,
+    autoMigrations = [
+        AutoMigration(from = 1, to = 2),
+        AutoMigration(from = 2, to = 3, spec = NormalizeLibraryMigration::class),
+    ],
 )
 abstract class LibraryDatabase : RoomDatabase() {
     abstract fun tracks(): TrackDao
+    internal abstract fun browse(): BrowseDao
+    internal abstract fun userLibrary(): UserLibraryDao
 }
