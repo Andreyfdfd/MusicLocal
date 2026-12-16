@@ -63,6 +63,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.andreyfdfd.musiclocal.R
 import io.github.andreyfdfd.musiclocal.LunarToggle
+import io.github.andreyfdfd.musiclocal.MotionMode
 import io.github.andreyfdfd.musiclocal.library.GroupKind
 import io.github.andreyfdfd.musiclocal.library.LibraryContent
 import io.github.andreyfdfd.musiclocal.library.LibraryPage
@@ -219,7 +220,7 @@ internal fun MusicHome(
                             ) {
                                 if (destination == Destination.Home && isSection) {
                                     item(key = "lunar-mix", contentType = "hero") {
-                                        LunarMixCard(model, enabled = !denied, options = options)
+                                        LunarMixCard(model, enabled = !denied, options = if (recapOpen) options?.copy(motion = MotionMode.Off) else options)
                                         FlowRow {
                                             TextButton(onClick = { navigate(Destination.Collection) }) {
                                                 Text(stringResource(R.string.browse_collection))

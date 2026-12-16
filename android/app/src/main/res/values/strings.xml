@@ -209,7 +209,7 @@
     <string name="settings_section">Restore last section</string>
     <string name="settings_clear_covers">Clear cover cache</string>
     <string name="cat_tap">Call Lunar Cat</string>
-    <string name="recent_albums">Recently added albums</string>
+    <string name="recent_albums">Recent albums</string>
     <string name="recent_searches">Recent searches</string>
     <string name="search_history_clear">Clear search history</string>
     <string name="licenses">License notices</string>

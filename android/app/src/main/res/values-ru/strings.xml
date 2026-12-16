@@ -211,7 +211,7 @@
     <string name="settings_section">Восстанавливать последний раздел</string>
     <string name="settings_clear_covers">Очистить кэш обложек</string>
     <string name="cat_tap">Позвать Lunar Cat</string>
-    <string name="recent_albums">Недавно добавленные альбомы</string>
+    <string name="recent_albums">Недавние альбомы</string>
     <string name="recent_searches">Недавние запросы</string>
     <string name="search_history_clear">Очистить историю поиска</string>
     <string name="licenses">Лицензии</string>

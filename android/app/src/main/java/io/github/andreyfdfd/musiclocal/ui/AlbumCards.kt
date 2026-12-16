@@ -74,7 +74,7 @@ private fun AlbumCard(album: LibraryGroup, model: LibraryViewModel, canPlay: Boo
         }
         Row(Modifier.padding(start = 10.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
-                Text(album.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
+                Text(album.title, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
                 album.subtitle?.let { Text(it, maxLines = 1, overflow = TextOverflow.Ellipsis, color = LunarFlow.muted) }
                 val tracks = pluralStringResource(R.plurals.track_count, album.trackCount, album.trackCount)
                 Text(

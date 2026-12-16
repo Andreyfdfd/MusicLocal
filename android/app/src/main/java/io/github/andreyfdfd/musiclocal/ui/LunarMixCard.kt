@@ -140,7 +140,7 @@ internal fun mixGenreLabel(id: String, fallback: String = id): String {
 }
 
 @Composable
-private fun LunarBackground(options: LunarOptions?, modifier: Modifier) {
+internal fun LunarBackground(options: LunarOptions?, modifier: Modifier) {
     val wave = options?.get(LunarToggle.Wave) ?: true
     val dust = options?.get(LunarToggle.Stardust) ?: true
     if (!wave && !dust) return

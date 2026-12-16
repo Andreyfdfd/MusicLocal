@@ -84,7 +84,7 @@ internal fun TrackRow(
                     "${android.text.format.DateFormat.getDateFormat(context).format(time)} ${android.text.format.DateFormat.getTimeFormat(context).format(time)}"
                 }
             }
-            RowText(track.title, if (date == null) metadata else stringResource(R.string.artist_album, metadata, date))
+            RowText(track.title, metadata, date)
         }
         val favoriteLabel = when {
             track.mediaId == null -> stringResource(R.string.identification_pending)
@@ -166,7 +166,7 @@ internal fun MusicTile(symbol: Glyph, selected: Boolean = false) {
 }
 
 @Composable
-private fun RowText(title: String, subtitle: String) {
+private fun RowText(title: String, subtitle: String, date: String? = null) {
     Column {
         Text(title, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
         Text(
@@ -176,6 +176,9 @@ private fun RowText(title: String, subtitle: String) {
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
+        if (date != null) {
+            Text(date, color = LunarFlow.dim, style = MaterialTheme.typography.bodySmall)
+        }
     }
 }
 
