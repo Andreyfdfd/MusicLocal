@@ -488,6 +488,10 @@ def apply_stylesheet(window) -> None:
             font-size: 14px;
         }}
         QMenu::item {{ padding: 12px 26px; border-radius: 10px; }}
+        /* LUNAR_INTERACTION_STANDARD_10 */
+        QMenu::item:disabled {{ color: #686871; background: transparent; }}
+        #SearchField:disabled {{ color: #686871; background: #202024; }}
+        #CollectionList::item:selected:hover {{ background: {SURFACE_ACTIVE}; color: {ACCENT}; }}
         QMenu::item:selected {{ background: #2c2c2f; color: {ACCENT}; }}
         """
     )

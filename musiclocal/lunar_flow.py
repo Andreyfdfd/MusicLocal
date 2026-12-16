@@ -608,6 +608,11 @@ def stylesheet():
         #LunarShortcut:hover, #LunarLink:hover {{ background: {SURFACE_HOVER}; color: {TEXT}; }}
         #LunarShortcut:pressed, #LunarLink:pressed {{ background: {SURFACE_ACTIVE}; }}
         #LunarShortcut:focus, #LunarLink:focus {{ border-color: {ACCENT}; }}
+        /* LUNAR_INTERACTION_STANDARD_10 */
+        #LunarMixGenre:pressed:enabled {{ background: {SURFACE_ACTIVE}; border-color: {ACCENT}; }}
+        #LunarPrimary:disabled, #LunarShortcut:disabled, #LunarLink:disabled,
+        #LunarMixGenre:disabled {{ background: #202024; color: #686871; border-color: #303036; }}
+        #LunarMixGenre:checked:hover:enabled {{ color: {ACCENT}; border-color: {ACCENT}; background: {SURFACE_ACTIVE}; }}
         #LunarRecent {{
             background: transparent; outline: 0; border: 1px solid transparent;
             border-radius: {RADIUS["control"]}px; font-size: {TYPE["body"]}px;

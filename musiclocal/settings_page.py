@@ -113,6 +113,15 @@ QComboBox:hover {
     border-color: #9a843b;
 }
 
+/* LUNAR_INTERACTION_STANDARD_10 */
+QPushButton#CategoryButton:pressed:enabled, QPushButton#SettingsAction:pressed:enabled {
+    background: #40371e; border-color: #78662b; color: #ffdf00;
+}
+QPushButton#CategoryButton:checked:hover:enabled { background: #302b1b; color: #ffdf00; }
+QPushButton#CategoryButton:focus, QPushButton#SettingsAction:focus, QComboBox:focus { border-color: #ffdf00; }
+QPushButton#CategoryButton:disabled, QPushButton#SettingsAction:disabled, QComboBox:disabled {
+    background: #202024; color: #686871; border-color: #303036;
+}
 QComboBox QAbstractItemView {
     background: #19191d;
     color: #eeeeef;
@@ -171,7 +180,7 @@ EXTRA = {
             "Часть музыкальной экосистемы Lunar.",
         "folders": "Музыкальные папки",
         "scan": "Переиндексация медиатеки",
-        "cache": "Кэш обложек",
+        "cache": "Оперативный кеш обложек",
         "manage": "Управление",
         "clear": "Очистить",
         "scan_action": "Сканировать",
@@ -202,7 +211,7 @@ EXTRA = {
             "Part of the Lunar music ecosystem.",
         "folders": "Music folders",
         "scan": "Reindex library",
-        "cache": "Artwork cache",
+        "cache": "Artwork memory cache",
         "manage": "Manage",
         "clear": "Clear",
         "scan_action": "Scan",
@@ -1056,10 +1065,25 @@ def _lunar_build_about(page):
     link(t("История версий", "Release history"), t("Релизы", "Releases"), base + "/releases")
     link(t("Сообщить о проблеме", "Report an issue"), "Issues", base + "/issues")
     page.panel_layout.addWidget(page.label(t("Лицензия проекта", "Project license"), "CategoryTitle"))
-    page.panel_layout.addWidget(page.label(t("Лицензия Music Local ожидает подтверждения владельцем. Публичный исходный код сам по себе не предоставляет разрешения на распространение или изменение.", "The Music Local license is pending owner confirmation. Public source code alone does not grant permission to redistribute or modify it."), "SettingsHint"))
+    page.panel_layout.addWidget(page.label(t("Собственный код Music Local распространяется по лицензии MIT. Использование, изменение и распространение разрешены при сохранении текста лицензии и уведомления об авторских правах. Сборка со сторонними GPL-компонентами требует соблюдения GPL.", "Music Local original code is MIT-licensed. Use, modification and distribution are permitted subject to retaining the license and copyright notice. Builds containing GPL components must also comply with the GPL."), "SettingsHint"))
+    link("MIT License", t("Открыть", "Open"), base + "/blob/main/LICENSE")
     page.panel_layout.addWidget(page.label(t("Сторонние компоненты", "Third-party components"), "CategoryTitle"))
     page.panel_layout.addWidget(page.label(t("Python, PyQt6 / Qt, libVLC, Mutagen и другие зависимости имеют собственные условия лицензирования.", "Python, PyQt6 / Qt, libVLC, Mutagen and other dependencies have their own licensing terms."), "SettingsHint"))
     link(t("Уведомления о лицензиях", "Third-party notices"), t("Открыть", "Open"), base + "/blob/main/docs/THIRD-PARTY-NOTICES.txt")
     link("README", t("Документация", "Documentation"), base + ("/blob/main/README.en.md" if en else "/blob/main/README.md"))
+
+    # LUNAR_ECOSYSTEM_10
+    page.panel_layout.addWidget(page.label(t("Вселенная Lunar", "Lunar Universe"), "CategoryTitle"))
+    page.panel_layout.addWidget(page.label(t("Разные инструменты. Одна вселенная.", "Different tools. One universe."), "SettingsHint"))
+    for name, repo, ru, english in (
+        ("Music Local", "MusicLocal", "Музыкальная библиотека", "Music library"),
+        ("Lunar Downloader", "LunarDownloader", "Загрузка музыки", "Music downloader"),
+        ("Lunar Converter", "LunarConverter", "Преобразование файлов", "File conversion"),
+        ("Lunar Shell", "LunarShell", "Рабочее окружение", "Working environment"),
+        ("Lunar Books", "LunarBooks", "Библиотека книг", "Book library"),
+        ("Lunar Web", "Lunar-Web", "Исходный код сайта Music Local", "Music Local website source"),
+    ):
+        link(name, "GitHub", "https://github.com/Andreyfdfd/" + repo, t(ru, english))
+    page.panel_layout.addWidget(page.label(t("Собственный код Lunar — MIT. Сторонние компоненты имеют отдельные лицензии.", "Original Lunar code is MIT-licensed. Third-party components have separate licenses."), "SettingsHint"))
 
 SettingsPage.build_about = _lunar_build_about

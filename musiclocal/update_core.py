@@ -1,6 +1,8 @@
 """Public stable-release discovery. Call from a background worker, not the GUI."""
 from dataclasses import dataclass
 import json
+import time
+from threading import Lock
 import re
 from urllib.request import Request, urlopen
 from urllib.error import HTTPError, URLError
@@ -8,7 +10,7 @@ from urllib.parse import urlsplit
 
 REPOSITORY = 'Andreyfdfd/MusicLocal'
 API = f'https://api.github.com/repos/{REPOSITORY}/releases/latest'
-CURRENT_VERSION = "2.1.0"
+CURRENT_VERSION = "2.2.0"
 
 @dataclass(frozen=True)
 class ReleaseResult:
@@ -18,6 +20,7 @@ class ReleaseResult:
     release_url: str = ''
     installer_url: str = ''
     sha256: str = ''
+    retry_at: float = 0
 
 
 def version_tuple(value):
@@ -68,8 +71,46 @@ def check_release(current=CURRENT_VERSION, *, opener=urlopen, timeout=8):
             return interpret_release(json.loads(raw), current)
     except HTTPError as exc:
         try:
+            headers = exc.headers or {}
+            limited = exc.code == 429 or (exc.code == 403 and (
+                headers.get('X-RateLimit-Remaining') == '0' or headers.get('Retry-After') is not None
+                or b'rate limit' in (exc.read(8192) if exc.fp is not None else b'').lower()))
+            if limited:
+                now = time.time()
+                deadlines = [now + 60]
+                for key, offset in [('X-RateLimit-Reset', 0), ('Retry-After', now)]:
+                    try:
+                        deadlines.append(float(headers[key]) + offset)
+                    except (KeyError, TypeError, ValueError):
+                        pass
+                if len(deadlines) == 1:
+                    deadlines.append(now + 3600)
+                return ReleaseResult('rate_limited', retry_at=max(deadlines))
             return ReleaseResult('no_release' if exc.code == 404 else 'unavailable')
         finally:
             exc.close()
     except (URLError, OSError, ValueError, TypeError, UnicodeError, AttributeError):
         return ReleaseResult('unavailable')
+
+
+# LUNAR_UPDATE_RATE_LIMIT_10C
+class ReleaseCache:
+    def __init__(self, fetch=check_release, clock=time.time):
+        self.fetch = fetch
+        self.clock = clock
+        self.lock = Lock()
+        self.result = None
+        self.until = 0
+
+    def check(self):
+        with self.lock:
+            if self.result is not None and self.clock() < self.until:
+                return self.result
+            result = self.fetch()
+            self.result = result
+            self.until = (result.retry_at if result.status == 'rate_limited'
+                          else self.clock() + (3600 if result.status in
+                          ('available', 'current', 'no_release') else 60))
+            return result
+
+cached_release = ReleaseCache().check

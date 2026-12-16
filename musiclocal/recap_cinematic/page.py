@@ -435,6 +435,8 @@ class YearlyRecapPage(QWidget):
         self.sync_motion()
 
         self.begin(0)
+        self.auto = bool(getattr(self.window(), "settings", {}).get("recap_auto_advance", False))
+        _ui.set_text(self.auto_button, "setText", "Авто: вкл." if self.auto else "Авто: выкл.")
 
     def sync_motion(self):
         mode = getattr(

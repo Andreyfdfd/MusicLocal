@@ -2,7 +2,7 @@ from concurrent.futures import ThreadPoolExecutor
 from PyQt6.QtCore import QObject, QTimer, Qt, QUrl
 from PyQt6.QtGui import QDesktopServices
 from PyQt6.QtWidgets import QDialog, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QWidget
-from .update_core import check_release, ReleaseResult, CURRENT_VERSION
+from .update_core import cached_release, ReleaseResult, CURRENT_VERSION, REPOSITORY
 from .lunar_cat import LunarCat
 
 class UpdateController(QObject):
@@ -33,7 +33,7 @@ class UpdateController(QObject):
             self.render()
             return
         self.manual=manual
-        self.future=self.pool.submit(check_release)
+        self.future=self.pool.submit(cached_release)
         self.timer.start()
         self.render()
     def poll(self):
@@ -128,6 +128,10 @@ def build_updates(page):
     elif result.status in ('current','no_release'):
         title=tr('Мяу! Обновлений нет.','Meow! No updates available.')
         message=tr('Пока на Луне всё спокойно. Наслаждайся музыкой!','All is quiet on the Moon. Enjoy your music!')
+    elif result.status=='rate_limited':
+        from datetime import datetime
+        title=tr('Луна немного занята','The Moon is a little busy')
+        message=tr('Лимит GitHub. Повторная проверка после: ', 'GitHub rate limit. Retry after: ')+datetime.fromtimestamp(result.retry_at).strftime('%d.%m %H:%M')
     else:
         title=tr('Пока не удалось связаться с GitHub.','Could not reach GitHub yet.')
         message=tr('Ничего страшного, попробуем позже.','No worries, we can try again later.')
@@ -150,6 +154,10 @@ def build_updates(page):
         download.setStyleSheet('QPushButton {background:#ffdf00;color:#111114;border-radius:8px;padding:8px;} QPushButton:hover {background:#ffe84a;}')
         download.clicked.connect(lambda: controller.open_release(result))
         layout.addWidget(download)
+    if not busy and result and result.status in ('rate_limited','unavailable','no_release'):
+        releases=QPushButton(tr('Открыть страницу релизов','Open releases page'))
+        releases.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(f'https://github.com/{REPOSITORY}/releases')))
+        layout.addWidget(releases)
     page.panel_layout.addWidget(controls)
     import os
     if os.environ.get('LUNAR_UPDATE_PREVIEW')=='1':

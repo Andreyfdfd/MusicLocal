@@ -3,7 +3,7 @@ from threading import Event
 import subprocess, os, hashlib
 from PyQt6.QtCore import QTimer
 from PyQt6.QtWidgets import QDialog,QVBoxLayout,QLabel,QProgressBar,QPushButton,QMessageBox
-from .update_download import download,validate
+from .update_download import download,validate,verify_installer
 
 def open_download(self,result):
     tr=self.tr
@@ -44,8 +44,66 @@ def open_download(self,result):
             try:
                 if os.name!='nt': raise OSError('Windows only')
                 # Installer must handle running-app detection and profile preservation.
-                subprocess.Popen([str(path)],cwd=str(path.parent),shell=False)
-            except OSError: QMessageBox.warning(self.window,'Lunar Update',tr('Не удалось запустить установщик.','Could not launch installer.'))
+                _verify_before_launch(self, path, result)
+            except (OSError, ValueError):
+                _discard_installer(path)
+                QMessageBox.warning(self.window,'Lunar Update',tr('Не удалось проверить или запустить установщик.','Could not verify or launch installer.'))
         else:
             path.unlink(missing_ok=True); path.parent.rmdir()
     timer.timeout.connect(poll); timer.start(); dialog.show()
+
+
+# LUNAR_UPDATE_FINAL_10B
+
+def _discard_installer(path):
+    try:
+        path.unlink(missing_ok=True)
+        path.parent.rmdir()
+    except OSError:
+        pass
+
+
+def _verify_before_launch(self, path, result):
+    tr = self.tr
+    dialog = QDialog(self.window)
+    dialog.setWindowTitle('Lunar Update')
+    dialog.setModal(True)
+    layout = QVBoxLayout(dialog)
+    layout.addWidget(QLabel(tr('Повторная проверка установщика…', 'Rechecking installer…')))
+    bar = QProgressBar(dialog)
+    bar.setRange(0, 0)
+    layout.addWidget(bar)
+    button = QPushButton(tr('Отмена', 'Cancel'), dialog)
+    layout.addWidget(button)
+    self._download_dialog = dialog
+    cancelled = Event()
+    pool = ThreadPoolExecutor(max_workers=1)
+    future = pool.submit(verify_installer, path, result)
+    timer = QTimer(dialog)
+    timer.setInterval(100)
+    button.clicked.connect(dialog.reject)
+    dialog.rejected.connect(cancelled.set)
+
+    def poll():
+        if not future.done():
+            return
+        timer.stop()
+        pool.shutdown(wait=False)
+        self._download_dialog = None
+        try:
+            future.result()
+            if cancelled.is_set() or not dialog.isVisible():
+                _discard_installer(path)
+                return
+            subprocess.Popen([str(path)], cwd=str(path.parent), shell=False)
+        except Exception:
+            _discard_installer(path)
+            if not cancelled.is_set() and dialog.isVisible():
+                QMessageBox.warning(dialog, 'Lunar Update', tr('Не удалось проверить или запустить установщик.', 'Could not verify or launch installer.'))
+        finally:
+            dialog.accept()
+            dialog.deleteLater()
+
+    timer.timeout.connect(poll)
+    timer.start()
+    dialog.show()

@@ -8,7 +8,7 @@ from collections import OrderedDict, defaultdict
 from dataclasses import dataclass
 from functools import lru_cache
 
-from PyQt6.QtCore import QAbstractListModel, QModelIndex, QObject, QPointF, QRect, QRectF, QSize, Qt, QThreadPool, pyqtSignal
+from PyQt6.QtCore import QAbstractListModel, QModelIndex, QObject, QPointF, QRect, QRectF, QSize, Qt, QThreadPool, QTimer, pyqtSignal
 from PyQt6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen, QPixmap
 from PyQt6.QtWidgets import (
     QFrame, QHBoxLayout, QLabel, QListView, QPushButton, QStyle,
@@ -268,6 +268,10 @@ class CoverShelf(QObject):
         self.resolve = resolve
         self.cache = OrderedDict()
         self.pending = {}
+        self._refresh_timer = QTimer(self)
+        self._refresh_timer.setSingleShot(True)
+        self._refresh_timer.setInterval(33)
+        self._refresh_timer.timeout.connect(self.changed.emit)
 
     def image(self, entry, size):
         audio = entry.artwork_audio or (
@@ -295,10 +299,12 @@ class CoverShelf(QObject):
         self.cache[key] = image
         while len(self.cache) > 160:
             self.cache.popitem(last=False)
-        self.changed.emit()
+        if not self._refresh_timer.isActive():
+            self._refresh_timer.start()
 
     def invalidate(self):
         self.cache.clear()
+        self._refresh_timer.stop()
         self.changed.emit()
 
 
@@ -393,13 +399,19 @@ class EntryDelegate(QStyledItemDelegate):
             self._card(painter, rect.adjusted(0, 0, -8, -8), option, entry)
         else:
             self._row(painter, rect, option, entry)
+        if not entry.heading and option.state & QStyle.StateFlag.State_HasFocus:
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.setPen(QPen(QColor(flow.ACCENT), 1))
+            painter.drawRoundedRect(QRectF(rect).adjusted(2, 2, -2, -2), 8, 8)
         painter.restore()
 
     def _surface(self, painter, rect, option, playing=False, card=False):
         selected = bool(option.state & QStyle.StateFlag.State_Selected)
         hover = bool(option.state & QStyle.StateFlag.State_MouseOver)
-        background = "#2d2717" if playing else flow.SURFACE_HOVER if selected or hover else flow.SURFACE if card else flow.BG
-        border = "#75602b" if playing or selected else flow.BORDER if card else background
+        # LUNAR_INTERACTION_STANDARD_10B
+        focused = bool(option.state & QStyle.StateFlag.State_HasFocus)
+        background = "#2d2717" if playing else "#302b1b" if selected else flow.SURFACE_HOVER if hover else flow.SURFACE if card else flow.BG
+        border = flow.ACCENT if focused else "#75602b" if playing or selected else "#45454d" if hover else flow.BORDER if card else background
         painter.setBrush(QColor(background))
         painter.setPen(QColor(border))
         radius = flow.RADIUS["card"] if card else flow.RADIUS["control"]

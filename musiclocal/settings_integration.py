@@ -193,6 +193,9 @@ def install(window):
     )
 
     apply_navigation_language(window)
+    shortcut = getattr(window, "_lunar_search_shortcut", None)
+    if shortcut is not None:
+        shortcut.setEnabled(window.settings.get("keyboard_shortcuts", True))
 
 
 @navigable
@@ -264,6 +267,11 @@ def preference_changed(window,key,value):
     if key == "language":
         apply_navigation_language(window)
 
+    elif key == "keyboard_shortcuts":
+        shortcut = getattr(window, "_lunar_search_shortcut", None)
+        if shortcut is not None:
+            shortcut.setEnabled(value)
+
     elif key == "lunar_motion":
         window._set_lunar_motion(value)
 
@@ -280,6 +288,10 @@ def perform_action(window,action):
                 "Andreyfdfd/MusicLocal"
             )
         )
+        return
+
+    if action == "cache":
+        window.clear_lunar_memory_cache()
         return
 
     if action == "folders":

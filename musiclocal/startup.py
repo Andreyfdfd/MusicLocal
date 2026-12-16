@@ -53,15 +53,25 @@ def playable_path(track, root):
     return path if path and Path(path).is_file() else ""
 
 
-def restore_library_queue(connect, root, queue_path, saved_rel, saved_id):
+def restore_library_queue(connect, root, queue_path, saved_rel, saved_id, *, restore_queue=True, restore_position=True, manual=False):
     tracks = library.fetch_all_tracks(connect, root)
-    restored, mix = playback_queue.restore_state(queue_path, root, tracks)
+    restored, mix = playback_queue.restore_state(queue_path, root, tracks) if restore_queue and not manual else ([], None)
     queue = restored or tracks
+    if not manual and not restore_queue:
+        queue = [t for t in tracks if (t.get("media_id") == saved_id if saved_id else bool(saved_rel and t.get("relative_path") == saved_rel))] if restore_position else []
     saved = find_saved_track_index(queue, saved_rel)
     if saved_id and (saved < 0 or queue[saved].get("media_id") != saved_id):
         saved = next((i for i, track in enumerate(queue) if track.get("media_id") == saved_id), -1)
     tried = set()
-    for index in chain((saved,) if saved >= 0 else (), range(len(queue))):
+    if manual:
+        candidates = chain((saved,) if saved >= 0 else (), range(len(queue)))
+    elif saved >= 0:
+        candidates = (saved,)
+    elif restored and not (saved_rel or saved_id):
+        candidates = range(len(queue))
+    else:
+        candidates = ()
+    for index in candidates:
         if index in tried:
             continue
         if path := playable_path(queue[index], root):

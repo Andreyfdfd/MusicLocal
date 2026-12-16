@@ -7964,6 +7964,14 @@ class MainWindow(QMainWindow):
 
 
 
+    def clear_lunar_memory_cache(self):
+        COVER_CACHE.clear()
+        shelf = getattr(self, "catalog_shelf", None)
+        if shelf is not None:
+            shelf.invalidate()
+        message = "Artwork memory cache cleared" if self.settings.get("language") == "en" else "Оперативный кеш обложек очищен"
+        self.statusBar().showMessage(message, 5000)
+
     def show_settings(self):
 
         from musiclocal.settings_integration import show_settings
@@ -8443,6 +8451,13 @@ class MainWindow(QMainWindow):
             self._select_first_track()
 
             if track is not None:
+                saved_rel = self.settings.get("last_track_rel", "")
+                saved_id = self.settings.get("last_track_media_id", "")
+                matches = track.get("media_id") == saved_id if saved_id else bool(saved_rel and track.get("relative_path") == saved_rel)
+                if not matches or not (self.settings.get("restore_queue", True) or self.settings.get("restore_position", True)):
+                    track = None
+            self._lunar_autoplay_pending = bool(self.settings.get("autoplay_on_start", False))
+            if track is not None:
 
                 self.queue = [track]
 
@@ -8476,6 +8491,9 @@ class MainWindow(QMainWindow):
 
             QTimer.singleShot(0, lambda: self.choose_music_folder(initial=True))
 
+        from musiclocal.page_preferences import restore
+        if same_root:
+            restore(self)
         self.startup_finished.emit("")
 
         QTimer.singleShot(0, self._refresh_recent)
@@ -10491,6 +10509,7 @@ class MainWindow(QMainWindow):
             return
 
         self._queue_restore_task = None
+        self._lunar_autoplay_pending = False
 
         self._deferred_play = False
 
@@ -10885,6 +10904,7 @@ class MainWindow(QMainWindow):
 
 
     def toggle_play_pause(self) -> None:
+        self._lunar_autoplay_pending = False
 
         self._deferred_mix = None
 
@@ -10895,7 +10915,9 @@ class MainWindow(QMainWindow):
                 self._deferred_play = True
 
                 self.statusBar().showMessage(_lunar_ui_tr("Воспроизведение начнётся после выбора композиции"))
-
+            elif self._music_folder_configured:
+                self._deferred_play = True
+                self._select_first_track(manual=True)
             return
 
         if (
@@ -11338,7 +11360,7 @@ class MainWindow(QMainWindow):
 
 
 
-    def _select_first_track(self) -> None:
+    def _select_first_track(self, manual=False) -> None:
 
         if self._queue_restore_task is not None:
 
@@ -11350,9 +11372,11 @@ class MainWindow(QMainWindow):
 
         saved_id = self.settings.get("last_track_media_id", "")
 
+        restore_queue = self.settings.get("restore_queue", True)
+        restore_position = self.settings.get("restore_position", True)
         task = startup.ResultTask(
 
-            lambda: startup.restore_library_queue(db_connect, root, QUEUE_PATH, saved_rel, saved_id)
+            lambda: startup.restore_library_queue(db_connect, root, QUEUE_PATH, saved_rel, saved_id, restore_queue=restore_queue, restore_position=restore_position, manual=manual)
 
         )
 
@@ -11360,7 +11384,7 @@ class MainWindow(QMainWindow):
 
         task.signals.finished.connect(
 
-            lambda data, error: self._on_queue_restored(task, data, error)
+            lambda data, error: self._on_queue_restored(task, data, error, manual=manual)
 
         )
 
@@ -11368,7 +11392,7 @@ class MainWindow(QMainWindow):
 
 
 
-    def _on_queue_restored(self, task, result, error):
+    def _on_queue_restored(self, task, result, error, manual=False):
 
         if self._closing or task is not self._queue_restore_task:
 
@@ -11387,9 +11411,11 @@ class MainWindow(QMainWindow):
         queue, mix, index, saved, unavailable = result
 
         if index < 0:
-
-            self._deferred_play = False
-
+            self._lunar_autoplay_pending = False
+            if self._deferred_play and not manual:
+                self._select_first_track(manual=True)
+            else:
+                self._deferred_play = False
             return
 
         continuing = bool(self.current_track and (self._player_media_path or self._play_after_vlc_init))
@@ -11463,7 +11489,9 @@ class MainWindow(QMainWindow):
         self._player_media_path = ""
 
         self._apply_selected_track(index, index == saved)
-
+        if getattr(self, "_lunar_autoplay_pending", False) and index == saved and not manual:
+            self._deferred_play = True
+        self._lunar_autoplay_pending = False
         self._play_selected_if_requested()
 
 
@@ -11510,7 +11538,11 @@ class MainWindow(QMainWindow):
 
             track.get("relative_path", "") if is_saved else "",
 
-            self.settings.get("last_position_ms", 0),
+            (
+                self.settings.get("last_position_ms", 0)
+                if self.settings.get("restore_position", True)
+                else 0
+            ),
 
             self.track_duration,
 
@@ -11859,6 +11891,8 @@ class MainWindow(QMainWindow):
             return super().eventFilter(source, event)
 
         key = event.key()
+        if not self.settings.get("keyboard_shortcuts", True) and key != Qt.Key.Key_Escape:
+            return super().eventFilter(source, event)
 
         if key in (Qt.Key.Key_F11, Qt.Key.Key_Escape):
 
@@ -11957,6 +11991,7 @@ class MainWindow(QMainWindow):
 
 
     def _cancel_play_request(self):
+        self._lunar_autoplay_pending = False
 
         self._play_after_vlc_init = False
 
@@ -11967,6 +12002,8 @@ class MainWindow(QMainWindow):
 
 
     def keyPressEvent(self, event) -> None:
+        if not self.settings.get("keyboard_shortcuts", True):
+            return super().keyPressEvent(event)
 
         if event.modifiers() & Qt.KeyboardModifier.ControlModifier:
 
@@ -12039,6 +12076,8 @@ class MainWindow(QMainWindow):
     # ---------------------------------------------------------------- close
 
     def closeEvent(self, event) -> None:
+        from musiclocal.page_preferences import remember
+        remember(self)
 
         self._closing = True
 

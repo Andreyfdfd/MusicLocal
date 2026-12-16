@@ -1,14 +1,14 @@
 param(
     [string]$Python = 'python',
     [ValidatePattern('^[A-Za-z0-9._-]+\.exe$')]
-    [string]$InstallerName = 'MusicLocal-2.1.0-Setup.exe'
+    [string]$InstallerName = 'MusicLocal-2.2.0-Setup.exe'
 )
 
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 Set-Location (Split-Path -Parent $PSScriptRoot)
 
-$work = Join-Path $PWD 'build-staging/music-local-2.1.0'
+$work = Join-Path $PWD 'build-staging/music-local-2.2.0'
 $output = Join-Path $PWD 'release'
 New-Item -ItemType Directory -Force -Path $work, $output | Out-Null
 $vlc = Join-Path $work 'vlc-3.0.24-win64.zip'

@@ -27,3 +27,8 @@
 - Escape must remain available during transitions.
 - Respect reduced-motion settings.
 - Preserve the original Lunar Cat mascot.
+
+
+## Release 2.2.0 gate
+
+Owner approval of the tested installer and third-party license compliance are required before public release. Commit reviewed source, tests and docs to main, tag the exact release commit v2.2.0, publish installer and SHA-256 as release assets, never commit user profiles or binaries. Preserve Lunar Cat and use isolated test profiles.

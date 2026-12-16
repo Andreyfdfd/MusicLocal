@@ -107,12 +107,8 @@ class LunarToggle(QAbstractButton):
 
             t = max(0.0,min(1.0,self.position))
 
-            off = QColor("#35353b")
-            on = QColor(
-                "#e2c34c"
-                if self.underMouse()
-                else "#d4b52c"
-            )
+            off = QColor("#514728" if self.isDown() else "#45454d" if self.underMouse() else "#35353b")
+            on = QColor("#b79c36" if self.isDown() else "#e2c34c" if self.underMouse() else "#d4b52c")
 
             fill = QColor(
                 round(off.red()+(on.red()-off.red())*t),
@@ -363,6 +359,8 @@ class LunarComboBox(QComboBox):
                 QPainter.RenderHint.Antialiasing
             )
 
+            if not self.isEnabled():
+                p.setOpacity(.40)
             active = (
                 self.underMouse()
                 or self.hasFocus()

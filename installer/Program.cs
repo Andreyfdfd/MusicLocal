@@ -589,6 +589,7 @@ internal sealed class SetupForm : Form
         CancelButton = cancel;
         _installPath.TextChanged += (_, _) => UpdateInstallMode();
         UpdateInstallMode();
+        LunarAtmosphere.Attach(this, footer);
     }
 
     private void UpdateInstallMode()
@@ -740,6 +741,7 @@ internal sealed class SetupForm : Form
 
             _progress.Style = ProgressBarStyle.Blocks;
             _progress.Value = 100;
+            LunarAtmosphere.Stop(this);
             ReportStatus("Установка Music Local завершена.");
             string detail = (Program.IsPreviewBuild ? "Тестовая сборка Music Local установлена." : "Music Local установлена.") +
                 "\n\nПапка: " + installDirectory +

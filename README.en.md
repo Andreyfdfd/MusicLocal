@@ -14,7 +14,7 @@ A Windows player for local music, with the Lunar Flow interface. [Русский
 
 ## Install
 
-Version 2.1.0 is ready for release review. Once published, download `MusicLocal-2.1.0-Setup.exe` and its SHA-256 file from the version page. [GitHub Releases](https://github.com/Andreyfdfd/MusicLocal/releases/tag/v2.1.0)
+Version 2.2.0 is ready for release review. Once published, download `MusicLocal-2.2.0-Setup.exe` and its SHA-256 file from the version page. [GitHub Releases](https://github.com/Andreyfdfd/MusicLocal/releases/tag/v2.2.0)
 
 Windows 11 x64 is recommended. The offline installer includes Python, Qt, libVLC and the .NET Desktop Runtime. It installs per user, creates a Start menu shortcut by default and offers an optional desktop shortcut. Choose your existing music folder on your first launch.
 
@@ -30,7 +30,7 @@ python -m venv .venv
 
 Playback from source requires VLC x64. Installer builds use Python 3.14 x64, PowerShell 7 and the .NET 10 SDK. [Architecture](docs/ARCHITECTURE.md) · [Changelog](CHANGELOG.md) · [Roadmap](docs/ROADMAP.md)
 
-The Music Local project license is pending owner confirmation. The bundled components have their own licensing terms. [Third-party notices](docs/THIRD-PARTY-NOTICES.txt)
+Original Music Local code is licensed under [MIT](LICENSE). Distribution of binaries must comply with dependency licenses. The bundled components have their own licensing terms. [Third-party notices](docs/THIRD-PARTY-NOTICES.txt)
 
 
 [Official website](https://lunar-web-lovat.vercel.app/)

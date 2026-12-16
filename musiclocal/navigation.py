@@ -46,6 +46,7 @@ class RouteStack:
             "show_playlists",
             "show_yearly_recap",
             "show_search",
+            "show_settings",
             "search_now",
         }
 

@@ -23,6 +23,26 @@ def validate(result):
     if not re.fullmatch('[a-fA-F0-9]{64}',result.sha256): raise ValueError('Missing SHA-256')
     return name
 
+def verify_installer(path, result):
+    name = validate(result)
+    path = Path(path)
+    if path.name != name or path.is_symlink() or not path.is_file():
+        raise ValueError('Invalid installer path')
+    digest = hashlib.sha256()
+    count = 0
+    with path.open('rb') as stream:
+        if stream.read(2) != b'MZ':
+            raise ValueError('Not an executable')
+        stream.seek(0)
+        for chunk in iter(lambda: stream.read(1024 * 1024), b''):
+            count += len(chunk)
+            if count > MAX_BYTES:
+                raise ValueError('Too large')
+            digest.update(chunk)
+    if digest.hexdigest() != result.sha256.lower():
+        raise ValueError('Integrity check failed')
+
+
 def download(result,cancel,progress,opener=None):
     name=validate(result)
     folder=Path(tempfile.mkdtemp(prefix='MusicLocal-update-'))
