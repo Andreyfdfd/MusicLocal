@@ -160,7 +160,11 @@ internal fun MusicHome(
     Scaffold(
         bottomBar = {
             Column {
-                PlayerDock(model, motion)
+                PlayerDock(model, motion) { kind, group ->
+                    navigate(Destination.Collection)
+                    selectSection(if (kind == GroupKind.Album) LibrarySection.Albums else LibrarySection.Artists)
+                    model.openGroup(kind, group)
+                }
                 NavigationBar(containerColor = LunarFlow.surface) {
                     for (tab in Destination.entries) {
                         val selected = tab == destination

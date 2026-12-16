@@ -27,11 +27,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.core.net.toUri
 import io.github.andreyfdfd.musiclocal.MotionMode
 import io.github.andreyfdfd.musiclocal.R
 import io.github.andreyfdfd.musiclocal.lyrics.LyricLine
 import io.github.andreyfdfd.musiclocal.lyrics.activeLine
 import io.github.andreyfdfd.musiclocal.lyrics.parseLyrics
+import io.github.andreyfdfd.musiclocal.lyrics.readEmbeddedLyrics
 import io.github.andreyfdfd.musiclocal.playback.PlaybackState
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -58,10 +60,17 @@ internal fun LyricsDialog(
     }
     val resolver = LocalContext.current.contentResolver
     val document = selection?.takeIf { it.track == track }?.document
-    val result by produceState<Pair<Uri, Result<List<LyricLine>>>?>(null, document) {
-        value = document?.let { uri ->
+    val source = document ?: playback.currentUri?.toUri()
+    val result by produceState<Pair<Uri, Result<List<LyricLine>>>?>(null, source, document) {
+        value = source?.let { uri ->
             val lines = try {
-                Result.success(withContext(Dispatchers.IO) { readLyrics(resolver, uri) })
+                Result.success(withContext(Dispatchers.IO) {
+                    if (document != null) {
+                        readLyrics(resolver, uri)
+                    } else {
+                        resolver.openInputStream(uri)?.use(::readEmbeddedLyrics)?.let(::parseLyrics).orEmpty()
+                    }
+                })
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
@@ -75,11 +84,12 @@ internal fun LyricsDialog(
         onDismissRequest = onClose,
         title = { Text(stringResource(R.string.lyrics)) },
         text = {
-            val current = result?.takeIf { it.first == document }?.second
+            val current = result?.takeIf { it.first == source }?.second
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 when {
-                    document == null -> Text(stringResource(R.string.lyrics_prompt))
+                    source == null -> Text(stringResource(R.string.lyrics_prompt))
                     current == null -> LinearProgressIndicator()
+                    document == null && current.getOrNull().isNullOrEmpty() -> Text(stringResource(R.string.lyrics_prompt))
                     current.isFailure -> Text(stringResource(R.string.lyrics_error))
                     current.getOrThrow().isEmpty() -> Text(stringResource(R.string.lyrics_empty))
                     else -> LyricsLines(current.getOrThrow(), playback, motion, onSeek)

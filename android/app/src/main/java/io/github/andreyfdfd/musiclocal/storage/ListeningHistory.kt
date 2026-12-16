@@ -61,7 +61,7 @@ internal interface ListeningHistory {
 
     @Query("""
         SELECT s.id AS `key`, t.contentUri, s.mediaId, COALESCE(t.title, s.title) AS title,
-               COALESCE(t.artist, s.artist) AS artist, COALESCE(t.album, s.album) AS album, t.durationMs,
+               COALESCE(t.artist, s.artist) AS artist, COALESCE(t.album, s.album) AS album, t.durationMs, COALESCE(t.albumArtist, s.albumArtist) AS albumArtist,
                (f.mediaId IS NOT NULL) AS favorite, s.startedAtMs AS listenedAtMs
         FROM listening_sessions s
         LEFT JOIN tracks t ON t.contentUri = CASE WHEN s.mediaId IS NULL THEN

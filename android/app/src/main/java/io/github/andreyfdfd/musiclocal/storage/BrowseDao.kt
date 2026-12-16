@@ -7,7 +7,7 @@ import io.github.andreyfdfd.musiclocal.library.LibraryTrack
 import kotlinx.coroutines.flow.Flow
 
 private const val TRACKS =
-    "SELECT t.contentUri AS `key`, t.contentUri, t.portableMediaId AS mediaId, t.title, t.artist, t.album, t.durationMs, " +
+    "SELECT t.contentUri AS `key`, t.contentUri, t.portableMediaId AS mediaId, t.title, t.artist, t.album, t.durationMs, t.albumArtist, " +
         "(f.mediaId IS NOT NULL) AS favorite, NULL AS listenedAtMs FROM tracks t LEFT JOIN favorites f ON f.mediaId = t.portableMediaId " +
         "WHERE t.available = 1"
 private const val ORDER_COLUMNS =
@@ -37,7 +37,7 @@ private const val REPRESENTATIVE =
         "WHERE a.available = 1 AND a.portableMediaId = s.mediaId ORDER BY a.contentUri LIMIT 1)"
 private const val SAVED_TRACK =
     "SELECT s.mediaId AS `key`, t.contentUri, s.mediaId, COALESCE(t.title, s.title) AS title, " +
-        "CASE WHEN t.contentUri IS NULL THEN s.artist ELSE t.artist END AS artist, t.album, t.durationMs, "
+        "CASE WHEN t.contentUri IS NULL THEN s.artist ELSE t.artist END AS artist, t.album, t.durationMs, t.albumArtist, "
 
 @Dao
 internal interface BrowseDao {

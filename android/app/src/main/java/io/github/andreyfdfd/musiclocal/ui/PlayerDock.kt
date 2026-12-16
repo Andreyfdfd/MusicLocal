@@ -60,7 +60,10 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.andreyfdfd.musiclocal.MotionMode
 import io.github.andreyfdfd.musiclocal.R
+import io.github.andreyfdfd.musiclocal.library.GroupKind
+import io.github.andreyfdfd.musiclocal.library.LibraryGroup
 import io.github.andreyfdfd.musiclocal.library.LibraryTrack
+import io.github.andreyfdfd.musiclocal.library.searchKey
 import io.github.andreyfdfd.musiclocal.library.LibraryViewModel
 import io.github.andreyfdfd.musiclocal.library.PlaylistDialog
 import io.github.andreyfdfd.musiclocal.playback.PlaybackConnection
@@ -69,7 +72,11 @@ import io.github.andreyfdfd.musiclocal.playback.PlaybackStatus
 import io.github.andreyfdfd.musiclocal.playback.RepeatMode
 
 @Composable
-internal fun PlayerDock(model: LibraryViewModel, motion: MotionMode?) {
+internal fun PlayerDock(
+    model: LibraryViewModel,
+    motion: MotionMode?,
+    onGroup: (GroupKind, LibraryGroup) -> Unit,
+) {
     val playback = model.playback
     val state by playback.state.collectAsStateWithLifecycle()
     var expanded by rememberSaveable { mutableStateOf(false) }
@@ -121,6 +128,7 @@ internal fun PlayerDock(model: LibraryViewModel, motion: MotionMode?) {
         val track by model.playingTrack.collectAsStateWithLifecycle()
         ListeningScreen(
             state, playback, motion, track?.takeIf { it.contentUri == state.currentUri },
+            onGroup = { kind, group -> expanded = false; onGroup(kind, group) },
             onFavorite = model::toggleFavorite,
             onAdd = { expanded = false; model.showDialog(PlaylistDialog.Pick(it)) },
             onClose = { expanded = false },
@@ -135,6 +143,7 @@ private fun ListeningScreen(
     playback: PlaybackConnection,
     motion: MotionMode?,
     track: LibraryTrack?,
+    onGroup: (GroupKind, LibraryGroup) -> Unit,
     onFavorite: (LibraryTrack) -> Unit,
     onAdd: (LibraryTrack) -> Unit,
     onClose: () -> Unit,
@@ -171,8 +180,27 @@ private fun ListeningScreen(
                 }
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
-                        PlayerTitles(state)
-                        (state.album ?: track?.album)?.let { Text(it, color = LunarFlow.muted) }
+                        PlayerTitles(state, showArtist = track?.artist == null)
+                        track?.artist?.let { artist ->
+                            Text(
+                                artist, color = LunarFlow.muted,
+                                modifier = Modifier.clickable(role = Role.Button) {
+                                    onGroup(GroupKind.Artist, LibraryGroup(searchKey(artist), "", artist, null, 0))
+                                }.padding(vertical = 6.dp),
+                            )
+                        }
+                        val album = track?.album ?: state.album
+                        if (album != null && track != null && track.album != null) {
+                            val albumArtist = track.albumArtist ?: track.artist
+                            Text(
+                                album, color = LunarFlow.muted,
+                                modifier = Modifier.clickable(role = Role.Button) {
+                                    onGroup(GroupKind.Album, LibraryGroup(searchKey(album), searchKey(albumArtist), album, albumArtist, 0))
+                                }.padding(vertical = 6.dp),
+                            )
+                        } else if (album != null) {
+                            Text(album, color = LunarFlow.muted)
+                        }
                     }
                     if (track?.mediaId != null) {
                         GlyphButton(
@@ -269,13 +297,14 @@ private fun QueueDialog(state: PlaybackState, playback: PlaybackConnection, onCl
 }
 
 @Composable
-private fun PlayerTitles(state: PlaybackState) {
+private fun PlayerTitles(state: PlaybackState, showArtist: Boolean = true) {
     Text(
         state.title ?: stringResource(R.string.no_selection),
         style = MaterialTheme.typography.bodyLarge,
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
     )
+    if (!showArtist && state.playbackErrorCode == null && state.status != PlaybackStatus.Buffering) return
     val label = when {
         state.playbackErrorCode != null -> stringResource(R.string.playback_error)
         state.status == PlaybackStatus.Buffering -> stringResource(R.string.buffering)

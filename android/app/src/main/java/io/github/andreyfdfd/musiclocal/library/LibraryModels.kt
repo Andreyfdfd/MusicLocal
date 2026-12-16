@@ -42,6 +42,7 @@ internal data class LibraryTrack(
     val favorite: Boolean,
     val listenedAtMs: Long? = null,
     val durationMs: Long? = null,
+    val albumArtist: String? = null,
 )
 
 internal data class LibraryPlaylist(val id: String, val name: String, val trackCount: Int)

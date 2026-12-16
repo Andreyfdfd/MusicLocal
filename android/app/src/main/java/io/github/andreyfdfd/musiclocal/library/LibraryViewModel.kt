@@ -205,12 +205,11 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
     fun playAlbum(group: LibraryGroup) {
         startPlayback?.cancel()
         val originatingRequest = request.value
-        viewModelScope.launch {
+        startPlayback = viewModelScope.launch {
             try {
                 val tracks = library.tracksInAlbum(group)
-                if (request.value == originatingRequest) {
-                    tracks.firstOrNull()?.let { playFrom(it, tracks, shuffle = false) }
-                }
+                val uri = tracks.firstNotNullOfOrNull { it.contentUri } ?: return@launch
+                playQueue(uri, tracks, originatingRequest, shuffle = false)
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
@@ -235,17 +234,24 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
         val uri = track.contentUri ?: return
         val requestAtStart = mutableRequest.value
         startPlayback?.cancel()
-        startPlayback = viewModelScope.launch {
-            val (items, index) = withContext(Dispatchers.Default) {
-                val songs = tracks.filter { it.contentUri != null }.distinctBy { it.contentUri }
-                val index = songs.indexOfFirst { it.contentUri == uri }
-                songs.map {
-                    QueueTrack(checkNotNull(it.contentUri), it.title, it.artist, it.mediaId, it.album).mediaItem()
-                } to index
-            }
-            if (index >= 0 && requestAtStart == mutableRequest.value && getApplication<Application>().canReadAudio()) {
-                playback.play(items, index, shuffle)
-            }
+        startPlayback = viewModelScope.launch { playQueue(uri, tracks, requestAtStart, shuffle) }
+    }
+
+    private suspend fun playQueue(
+        uri: String,
+        tracks: List<LibraryTrack>,
+        originatingRequest: LibraryRequest,
+        shuffle: Boolean?,
+    ) {
+        val (items, index) = withContext(Dispatchers.Default) {
+            val songs = tracks.filter { it.contentUri != null }.distinctBy { it.contentUri }
+            val index = songs.indexOfFirst { it.contentUri == uri }
+            songs.map {
+                QueueTrack(checkNotNull(it.contentUri), it.title, it.artist, it.mediaId, it.album).mediaItem()
+            } to index
+        }
+        if (index >= 0 && originatingRequest == request.value && getApplication<Application>().canReadAudio()) {
+            playback.play(items, index, shuffle)
         }
     }
 

@@ -4,47 +4,53 @@ import android.content.ActivityNotFoundException
 import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.core.net.toUri
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.compose.runtime.getValue
-import io.github.andreyfdfd.musiclocal.BuildConfig
-import io.github.andreyfdfd.musiclocal.library.LibraryViewModel
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.selection.toggleable
-import androidx.compose.ui.semantics.Role
-import androidx.compose.foundation.layout.Row
-import androidx.compose.material3.Switch
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
+import androidx.core.net.toUri
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.github.andreyfdfd.musiclocal.BuildConfig
 import io.github.andreyfdfd.musiclocal.LunarOptions
 import io.github.andreyfdfd.musiclocal.LunarToggle
 import io.github.andreyfdfd.musiclocal.MotionMode
 import io.github.andreyfdfd.musiclocal.R
+import io.github.andreyfdfd.musiclocal.library.LibraryViewModel
 import io.github.andreyfdfd.musiclocal.updates.UpdateResult
+import java.io.IOException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 @Composable
 internal fun LunarSettings(
@@ -55,6 +61,7 @@ internal fun LunarSettings(
     onLanguage: () -> Unit,
 ) {
     val context = LocalContext.current
+    var showLicenses by rememberSaveable { mutableStateOf(false) }
     val profileBusy by model.profileBusy.collectAsStateWithLifecycle()
     val update by model.updateResult.collectAsStateWithLifecycle()
     val checking by model.checkingUpdate.collectAsStateWithLifecycle()
@@ -141,6 +148,7 @@ internal fun LunarSettings(
         Text(stringResource(R.string.about), style = MaterialTheme.typography.titleLarge)
         Text(stringResource(R.string.license), color = LunarFlow.muted)
         Text("Andreyfdfd · Music Local ${BuildConfig.VERSION_NAME}")
+        TextButton(onClick = { showLicenses = true }) { Text(stringResource(R.string.licenses)) }
         TextButton(onClick = {
             openLink("https://github.com/Andreyfdfd/MusicLocal")
         }) { Text(stringResource(R.string.open_source)) }
@@ -149,6 +157,33 @@ internal fun LunarSettings(
         }) { Text(stringResource(R.string.lunar_website)) }
         LunarCat(Modifier.align(Alignment.CenterHorizontally), motion = options?.motion, react = options?.get(LunarToggle.CatReaction) == true)
     }
+    if (showLicenses) LicensesDialog { showLicenses = false }
+}
+
+@Composable
+private fun LicensesDialog(onClose: () -> Unit) {
+    val context = LocalContext.current.applicationContext
+    val notices by produceState<String?>(null, context) {
+        value = withContext(Dispatchers.IO) {
+            try {
+                listOf("NOTICE.txt", "Music-Local-MIT.txt", "Apache-2.0.txt").joinToString("\n\n") { name ->
+                    context.assets.open("licenses/$name").bufferedReader().use { it.readText() }
+                }
+            } catch (_: IOException) {
+                ""
+            }
+        }
+    }
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text(stringResource(R.string.licenses)) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Text(notices?.ifEmpty { stringResource(R.string.licenses_unavailable) } ?: stringResource(R.string.loading))
+            }
+        },
+        confirmButton = { TextButton(onClick = onClose) { Text(stringResource(R.string.back)) } },
+    )
 }
 
 @Composable

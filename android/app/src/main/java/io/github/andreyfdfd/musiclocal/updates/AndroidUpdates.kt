@@ -13,6 +13,7 @@ import kotlinx.serialization.json.Json
 
 private const val repository = "Andreyfdfd/MusicLocal"
 private const val maxResponseBytes = 2 * 1024 * 1024
+private val releaseJson = Json { ignoreUnknownKeys = true }
 
 internal data class AndroidRelease(val version: String, val url: String)
 
@@ -53,7 +54,7 @@ private data class Version(val major: Int, val minor: Int, val patch: Int) : Com
 internal fun readAndroidUpdates(response: String, runningVersion: String): UpdateResult {
     val current = Version.parse(runningVersion) ?: return UpdateResult.InvalidResponse
     val releases = try {
-        Json { ignoreUnknownKeys = true }.decodeFromString<List<Release>>(response)
+        releaseJson.decodeFromString<List<Release>>(response)
     } catch (_: IllegalArgumentException) {
         return UpdateResult.InvalidResponse
     }

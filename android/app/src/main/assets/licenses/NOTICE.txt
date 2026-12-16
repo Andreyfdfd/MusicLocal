@@ -1,0 +1,26 @@
+Music Local for Android
+
+Original code: Copyright (c) 2026 Andreyfdfd (MusicLocal contributors), MIT.
+The original Lunar moon and Lunar Cat artwork identify the Lunar ecosystem.
+The Android cat assets use the original Music Local 2.2.0 Lunar Cat geometry.
+No Windows installer audio, Python, Qt or VLC runtime is included.
+
+Runtime components distributed under Apache License 2.0:
+- AndroidX libraries, including Jetpack Compose, Activity, Lifecycle, Room and Media3.
+  https://android.googlesource.com/platform/frameworks/support/
+  https://github.com/androidx/media
+- Kotlin standard library and JetBrains annotations.
+  https://github.com/JetBrains/kotlin
+  https://github.com/JetBrains/java-annotations
+- kotlinx.coroutines and kotlinx.serialization.
+  https://github.com/Kotlin/kotlinx.coroutines
+  https://github.com/Kotlin/kotlinx.serialization
+- Google Guava and FailureAccess.
+  https://github.com/google/guava
+- JSpecify annotations.
+  https://github.com/jspecify/jspecify
+
+Exact versions are resolved from the Android Gradle project and dependencies
+declared in android/app/build.gradle.kts. Embedded AndroidX notices remain in
+the APK. The complete Apache 2.0 and Music Local MIT license texts are included
+alongside this notice.
