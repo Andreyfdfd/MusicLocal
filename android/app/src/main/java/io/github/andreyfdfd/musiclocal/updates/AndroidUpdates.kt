@@ -15,7 +15,7 @@ private const val repository = "Andreyfdfd/MusicLocal"
 private const val maxResponseBytes = 2 * 1024 * 1024
 private val releaseJson = Json { ignoreUnknownKeys = true }
 
-internal data class AndroidRelease(val version: String, val url: String)
+internal data class AndroidRelease(val version: String, val url: String, val apkUrl: String? = null, val sha256: String? = null)
 
 internal sealed interface UpdateResult {
     data class Available(val release: AndroidRelease) : UpdateResult
@@ -36,7 +36,13 @@ private data class Release(
 )
 
 @Serializable
-private data class ReleaseAsset(val name: String, val state: String, val size: Long)
+private data class ReleaseAsset(
+    val name: String, val state: String, val size: Long,
+    val digest: String? = null,
+    @SerialName("browser_download_url") val downloadUrl: String? = null,
+)
+
+private val sha256Digest = Regex("sha256:([a-fA-F0-9]{64})")
 
 private data class Version(val major: Int, val minor: Int, val patch: Int) : Comparable<Version> {
     override fun compareTo(other: Version): Int = compareValuesBy(this, other, Version::major, Version::minor, Version::patch)
@@ -64,10 +70,17 @@ internal fun readAndroidUpdates(response: String, runningVersion: String): Updat
         ) return@mapNotNull null
         val version = Version.parse(release.tag.removePrefix("android-v")) ?: return@mapNotNull null
         val file = "MusicLocal-Android-$version.apk"
-        version.takeIf { release.assets.any { it.name == file && it.state == "uploaded" && it.size > 0 } }
-    }.maxOrNull() ?: return UpdateResult.NoAndroidRelease
-    return if (latest > current) {
-        UpdateResult.Available(AndroidRelease(latest.toString(), "https://github.com/$repository/releases/tag/android-v$latest"))
+        val asset = release.assets.singleOrNull { it.name == file && it.state == "uploaded" && it.size > 0 }
+            ?: return@mapNotNull null
+        version to asset
+    }.maxByOrNull { it.first } ?: return UpdateResult.NoAndroidRelease
+    val (version, asset) = latest
+    return if (version > current) {
+        val expectedUrl = "https://github.com/$repository/releases/download/android-v$version/${asset.name}"
+        val sha = asset.digest?.let { sha256Digest.matchEntire(it)?.groupValues?.get(1)?.lowercase() }
+        val download = expectedUrl.takeIf { it == asset.downloadUrl && sha != null }
+        UpdateResult.Available(AndroidRelease(version.toString(),
+            "https://github.com/$repository/releases/tag/android-v$version", download, sha))
     } else {
         UpdateResult.Current
     }
@@ -79,12 +92,18 @@ internal class AndroidUpdates(private val runningVersion: String) {
     suspend fun check(): UpdateResult = withContext(Dispatchers.IO) {
         val now = SystemClock.elapsedRealtime()
         val previous = cached
-        if (previous != null && now - previous.first < 15 * 60_000L) return@withContext previous.second
+        if (previous != null && now - previous.first < cacheLifetime(previous.second)) return@withContext previous.second
         val result = fetch()
-        if (result is UpdateResult.Available || result == UpdateResult.Current || result == UpdateResult.NoAndroidRelease) {
+        if (cacheLifetime(result) > 0) {
             cached = SystemClock.elapsedRealtime() to result
         }
         result
+    }
+
+    private fun cacheLifetime(result: UpdateResult): Long = when (result) {
+        UpdateResult.RateLimited -> 60_000L
+        is UpdateResult.Available, UpdateResult.Current, UpdateResult.NoAndroidRelease -> 15 * 60_000L
+        else -> 0L
     }
 
     private fun fetch(): UpdateResult {

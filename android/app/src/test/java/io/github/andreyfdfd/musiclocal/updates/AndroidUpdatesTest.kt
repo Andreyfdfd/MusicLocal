@@ -25,6 +25,21 @@ class AndroidUpdatesTest {
     }
 
     @Test
+    fun directDownloadRequiresGithubUrlAndWellFormedDigest() {
+        val url = "https://github.com/Andreyfdfd/MusicLocal/releases/download/android-v1.3.2/MusicLocal-Android-1.3.2.apk"
+        val digest = "a".repeat(64)
+        fun result(download: String, sha: String): AndroidRelease {
+            val response = release("android-v1.3.2", "MusicLocal-Android-1.3.2.apk")
+                .replace("\"size\":1000", "\"size\":1000,\"browser_download_url\":\"$download\",\"digest\":\"$sha\"")
+            return (readAndroidUpdates("[$response]", "1.3.1") as UpdateResult.Available).release
+        }
+        assertEquals(url, result(url, "sha256:$digest").apkUrl)
+        assertEquals(digest, result(url, "sha256:$digest").sha256)
+        assertEquals(null, result("https://example.org/file.apk", "sha256:$digest").apkUrl)
+        assertEquals(null, result(url, "sha256:bad").apkUrl)
+    }
+
+    @Test
     fun distinguishesEmptyAndMalformedResponses() {
         assertEquals(UpdateResult.NoAndroidRelease, readAndroidUpdates("[]", "1.3.0"))
         assertEquals(UpdateResult.InvalidResponse, readAndroidUpdates("[{}]", "1.3.0"))
