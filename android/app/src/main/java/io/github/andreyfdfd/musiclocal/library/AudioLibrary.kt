@@ -118,8 +118,11 @@ internal class AudioLibrary(
         if (request.searching) {
             val pattern = searchPattern(request.query)
             return combine(
-                browse.searchTracks(pattern, sort), browse.searchAlbums(pattern), browse.searchArtists(pattern)
-            ) { tracks, albums, artists -> LibraryContent(tracks = tracks, albums = albums, artists = artists) }
+                browse.searchTracks(pattern, sort), browse.searchAlbums(pattern), browse.searchArtists(pattern),
+                browse.searchGenres(pattern), userLibrary.searchPlaylists(pattern),
+            ) { tracks, albums, artists, genres, matchingPlaylists ->
+                LibraryContent(tracks, albums, artists, genres, matchingPlaylists)
+            }
         }
         return when (val page = request.page) {
             is LibraryPage.Section -> when (page.section) {

@@ -15,8 +15,8 @@ private const val ORDER =
         "CASE WHEN :sort = 'Album' THEN t.albumArtistKey ELSE '' END, " +
         "CASE WHEN :sort = 'Album' THEN t.trackNumber ELSE NULL END, t.titleKey, t.contentUri"
 private const val TRACK_SEARCH =
-    " AND (t.titleKey LIKE :pattern ESCAPE '\\' OR t.artistKey LIKE :pattern ESCAPE '\\' " +
-        "OR t.albumKey LIKE :pattern ESCAPE '\\')"
+    " AND (replace(t.titleKey, 'ё', 'е') LIKE :pattern ESCAPE '\\' OR replace(t.artistKey, 'ё', 'е') LIKE :pattern ESCAPE '\\' " +
+        "OR replace(t.albumKey, 'ё', 'е') LIKE :pattern ESCAPE '\\')"
 private const val ALBUMS =
     "SELECT albumKey AS `key`, albumArtistKey AS qualifier, MIN(album) AS title, " +
         "MIN(COALESCE(albumArtist, artist)) AS subtitle, COUNT(*) AS trackCount " +
@@ -25,6 +25,10 @@ private const val ARTISTS =
     "SELECT artistKey AS `key`, '' AS qualifier, MIN(artist) AS title, NULL AS subtitle, COUNT(*) AS trackCount " +
         "FROM tracks WHERE available = 1 AND artistKey <> ''"
 private const val ALBUM_ORDER = " GROUP BY albumKey, albumArtistKey ORDER BY albumKey, albumArtistKey"
+private const val GENRES =
+    "SELECT genreKey AS `key`, '' AS qualifier, MIN(genre) AS title, NULL AS subtitle, COUNT(*) AS trackCount " +
+        "FROM tracks WHERE available = 1 AND genreKey <> ''"
+private const val GENRE_ORDER = " GROUP BY genreKey ORDER BY genreKey"
 private const val ARTIST_ORDER = " GROUP BY artistKey ORDER BY artistKey"
 private const val REPRESENTATIVE =
     " LEFT JOIN tracks t ON t.contentUri = (SELECT a.contentUri FROM tracks a " +
@@ -44,20 +48,20 @@ internal interface BrowseDao {
     @Query("$ALBUMS$ALBUM_ORDER")
     fun albums(): Flow<List<LibraryGroup>>
 
-    @Query("$ALBUMS AND (albumKey LIKE :pattern ESCAPE '\\' OR albumArtistKey LIKE :pattern ESCAPE '\\')$ALBUM_ORDER")
+    @Query("$ALBUMS AND (replace(albumKey, 'ё', 'е') LIKE :pattern ESCAPE '\\' OR replace(albumArtistKey, 'ё', 'е') LIKE :pattern ESCAPE '\\')$ALBUM_ORDER")
     fun searchAlbums(pattern: String): Flow<List<LibraryGroup>>
 
     @Query("$ARTISTS$ARTIST_ORDER")
     fun artists(): Flow<List<LibraryGroup>>
 
-    @Query("$ARTISTS AND artistKey LIKE :pattern ESCAPE '\\'$ARTIST_ORDER")
+    @Query("$ARTISTS AND replace(artistKey, 'ё', 'е') LIKE :pattern ESCAPE '\\'$ARTIST_ORDER")
     fun searchArtists(pattern: String): Flow<List<LibraryGroup>>
 
-    @Query("""
-        SELECT genreKey AS `key`, '' AS qualifier, MIN(genre) AS title, NULL AS subtitle, COUNT(*) AS trackCount
-        FROM tracks WHERE available = 1 AND genreKey <> '' GROUP BY genreKey ORDER BY genreKey
-    """)
+    @Query("$GENRES$GENRE_ORDER")
     fun genres(): Flow<List<LibraryGroup>>
+
+    @Query("$GENRES AND replace(genreKey, 'ё', 'е') LIKE :pattern ESCAPE '\\'$GENRE_ORDER")
+    fun searchGenres(pattern: String): Flow<List<LibraryGroup>>
 
     @Query("""
         $TRACKS AND t.albumKey = :key AND t.albumArtistKey = :qualifier

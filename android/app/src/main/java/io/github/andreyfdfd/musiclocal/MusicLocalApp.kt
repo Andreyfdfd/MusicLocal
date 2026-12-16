@@ -20,6 +20,8 @@ class MusicLocalApp : Application() {
     internal val playbackStore by lazy { PlaybackStore(File(noBackupFilesDir, "playback-queue.json")) }
     private val catalogScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
+    internal val preferences by lazy { LunarPreferences(this, catalogScope) }
+
     internal val mixes: StateFlow<MixCatalog?> by lazy {
         library.mixes.catch { error ->
             Log.w("MusicLocal", "Could not read Lunar Mix catalog", error)

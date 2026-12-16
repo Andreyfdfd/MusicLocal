@@ -60,6 +60,7 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
     val messages = mutableMessages.asSharedFlow()
     val playlists = library.playlists.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
     val playback = PlaybackConnection(application, viewModelScope)
+    val preferences = (application as MusicLocalApp).preferences
     val mixes = (application as MusicLocalApp).mixes
     val mixPlayback = playback.state.map {
         MixPlaybackState(it.mixCategory, it.mixCategory != null && it.wantsPlay, it.canSelectTrack)

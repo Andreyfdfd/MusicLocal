@@ -48,6 +48,9 @@ internal abstract class UserLibraryDao {
     @Query("$PLAYLIST_SUMMARY ORDER BY p.nameKey, p.id")
     abstract fun playlists(): Flow<List<LibraryPlaylist>>
 
+    @Query("$PLAYLIST_SUMMARY WHERE replace(p.nameKey, 'ё', 'е') LIKE :pattern ESCAPE '\\' ORDER BY p.nameKey, p.id")
+    abstract fun searchPlaylists(pattern: String): Flow<List<LibraryPlaylist>>
+
     @Query("$PLAYLIST_SUMMARY WHERE p.id = :id")
     abstract fun playlist(id: String): Flow<LibraryPlaylist?>
 

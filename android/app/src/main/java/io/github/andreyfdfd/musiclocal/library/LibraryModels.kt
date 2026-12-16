@@ -8,7 +8,7 @@ internal fun searchKey(value: String?) =
     Normalizer.normalize(value.orEmpty().trim(), Normalizer.Form.NFKC).lowercase(Locale.ROOT)
 
 internal fun searchPattern(query: String): String =
-    "%" + searchKey(query).replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+    "%" + searchKey(query).replace('ё', 'е').replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
 
 internal fun LocalTrack.withLibraryKeys() = copy(
     titleKey = searchKey(title),

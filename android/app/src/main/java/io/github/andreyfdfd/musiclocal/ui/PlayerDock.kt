@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -51,6 +50,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.github.andreyfdfd.musiclocal.MotionMode
 import io.github.andreyfdfd.musiclocal.R
 import io.github.andreyfdfd.musiclocal.playback.PlaybackConnection
 import io.github.andreyfdfd.musiclocal.playback.PlaybackState
@@ -58,18 +58,18 @@ import io.github.andreyfdfd.musiclocal.playback.PlaybackStatus
 import io.github.andreyfdfd.musiclocal.playback.RepeatMode
 
 @Composable
-internal fun PlayerDock(playback: PlaybackConnection) {
+internal fun PlayerDock(playback: PlaybackConnection, motion: MotionMode?) {
     val state by playback.state.collectAsStateWithLifecycle()
     var expanded by rememberSaveable { mutableStateOf(false) }
     Surface(color = LunarFlow.surface) {
-        Column(Modifier.fillMaxWidth().navigationBarsPadding()) {
+        Column(Modifier.fillMaxWidth()) {
             HorizontalDivider(color = LunarFlow.border)
             if (state.currentUri != null) {
                 val duration = state.durationMs?.takeIf { it > 0 }
                 if (duration != null) key(state.currentUri) {
                     val progress = animateFloatAsState(
                         (state.positionMs.toFloat() / duration).coerceIn(0f, 1f),
-                        animationSpec = tween(150), label = "playback position",
+                        animationSpec = tween(if (motion == MotionMode.Full) 150 else 0), label = "playback position",
                     )
                     LinearProgressIndicator(progress = { progress.value }, modifier = Modifier.fillMaxWidth())
                 }

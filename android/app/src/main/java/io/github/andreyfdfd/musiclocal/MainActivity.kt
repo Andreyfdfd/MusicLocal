@@ -1,6 +1,7 @@
 package io.github.andreyfdfd.musiclocal
 
 import android.content.Intent
+import android.os.Build
 import android.net.Uri
 import android.os.Bundle
 import android.provider.Settings
@@ -27,7 +28,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge(SystemBarStyle.dark(0), SystemBarStyle.dark(0))
         setContent {
             LunarFlowTheme {
-                MusicHome(model, { requestAudio.launch(audioPermission) }, ::openSettings)
+                MusicHome(model, { requestAudio.launch(audioPermission) }, ::openSettings, ::openLanguageSettings)
             }
         }
     }
@@ -46,6 +47,15 @@ class MainActivity : ComponentActivity() {
     override fun onStop() {
         model.playback.setVisible(false)
         super.onStop()
+    }
+
+    private fun openLanguageSettings() {
+        val intent = if (Build.VERSION.SDK_INT >= 33) {
+            Intent(Settings.ACTION_APP_LOCALE_SETTINGS, Uri.fromParts("package", packageName, null))
+        } else {
+            Intent(Settings.ACTION_LOCALE_SETTINGS)
+        }
+        if (intent.resolveActivity(packageManager) != null) startActivity(intent)
     }
 
     private fun openSettings() {

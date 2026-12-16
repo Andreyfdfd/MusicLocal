@@ -10,6 +10,11 @@ class LibrarySearchTest {
     }
 
     @Test
+    fun foldsYoOnlyForMatching() {
+        assertEquals(searchPattern("Елка"), searchPattern("Ёлка"))
+    }
+
+    @Test
     fun treatsSqlWildcardCharactersAsLiteralSearchText() {
         assertEquals("%100\\%\\_\\\\%", searchPattern("100%_\\"))
     }
