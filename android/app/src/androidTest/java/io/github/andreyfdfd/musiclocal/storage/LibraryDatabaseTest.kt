@@ -20,6 +20,68 @@ class LibraryDatabaseTest {
     private val primary = "external_primary"
     private val removable = "0123-4567"
 
+    @Test
+    fun recentHomeAndHistoryDeduplicateAfterDatabaseReopenAndKeepRecapSessions() = runBlocking {
+        val name = "test-history-reopen.db"
+        val first = track(1).copy(portableMediaId = "sha256-sample-v1:first")
+        val duplicate = first.copy(contentUri = track(2).contentUri)
+        val sameTitle = track(3).copy(title = first.title, portableMediaId = "sha256-sample-v1:different")
+        val fallback = track(4).copy(title = first.title)
+        fun open() = Room.databaseBuilder(context, LibraryDatabase::class.java, name).build()
+        fun session(id: String, track: LocalTrack, time: Long, length: Long = 1000) =
+            ListeningSession(id, track.contentUri, track.portableMediaId, track.title, track.artist, time, length)
+        try {
+            open().useDatabase { db ->
+                db.tracks().reconcile(listOf(first, duplicate, sameTitle, fallback), setOf(primary))
+                for (entry in listOf(
+                    session("a", first, 10), session("b", fallback, 20), session("c", sameTitle, 30),
+                    session("d", duplicate, 40), session("e", first, 50), session("f", fallback, 60),
+                    session("paused", sameTitle, 70, 0), session("g", duplicate, 80),
+                )) db.history().save(entry)
+            }
+            open().useDatabase { db ->
+                val library = io.github.andreyfdfd.musiclocal.library.AudioLibrary(
+                    context, db.tracks(), db.browse(), db.userLibrary(), db.history(),
+                )
+                val historyRequest = io.github.andreyfdfd.musiclocal.library.LibraryRequest(
+                    page = io.github.andreyfdfd.musiclocal.library.LibraryPage.Section(
+                        io.github.andreyfdfd.musiclocal.library.LibrarySection.History,
+                    ),
+                )
+                val home = library.recent.first()
+                assertEquals(listOf(80L, 60L, 30L), home.map { it.listenedAtMs })
+                assertEquals(home, library.observe(historyRequest).first().tracks)
+                assertEquals(listOf(80L, 60L), db.history().recent(2).first().map { it.listenedAtMs })
+                val rows = db.history().year(0, 100)
+                assertEquals(7, rows.size)
+                assertEquals(7000L, rows.sumOf { it.listenedMs })
+                db.history().save(session("again", sameTitle, 90))
+                assertEquals(listOf(90L, 80L, 60L), library.recent.first().map { it.listenedAtMs })
+                assertEquals(90L, library.observe(historyRequest).first().tracks.first().listenedAtMs)
+            }
+        } finally {
+            context.deleteDatabase(name)
+        }
+    }
+
+    @Test
+    fun excludedTrackDisappearsAndReturnsWithoutLosingReferences() = runBlocking {
+        Room.inMemoryDatabaseBuilder(context, LibraryDatabase::class.java).build().useDatabase { db ->
+            val recording = track(1).copy(portableMediaId = "sha256-sample-v1:recording", album = "Call").withLibraryKeys()
+            val music = track(2).withLibraryKeys()
+            db.tracks().reconcile(listOf(recording, music), setOf(primary))
+            db.userLibrary().toggleFavorite(Favorite(checkNotNull(recording.portableMediaId), recording.title, null))
+            db.tracks().reconcile(listOf(music), setOf(primary), setOf(recording.contentUri))
+            assertEquals(listOf(music), db.tracks().observeAll().first())
+            assertEquals(recording.portableMediaId, db.tracks().snapshot().first { !it.available }.portableMediaId)
+            assertTrue(db.tracks().mixTracks().first().none { it.contentUri == recording.contentUri })
+            assertTrue(db.browse().searchAlbums("%call%").first().isEmpty())
+            assertEquals(0, db.tracks().reconcile(listOf(music), setOf(primary), setOf(recording.contentUri)).unavailable)
+            db.tracks().reconcile(listOf(recording, music), setOf(primary))
+            assertEquals(recording.contentUri, db.browse().favorites().first().single().contentUri)
+        }
+    }
+
     private fun track(id: Int, volume: String = primary) =
         LocalTrack("content://media/$volume/audio/media/$id", "Трек $id", null, volume)
 

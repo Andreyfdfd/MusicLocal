@@ -1,0 +1,45 @@
+package io.github.andreyfdfd.musiclocal.library
+
+import java.util.Locale
+
+internal data class ScanRules(
+    val smart: Boolean = true,
+    val musicFolders: Set<String> = emptySet(),
+    val excludedFolders: Set<String> = emptySet(),
+) {
+    fun includes(folder: String?, systemSound: Boolean): Boolean {
+        if (excludedFolders.any { folder.isWithin(it) }) return false
+        if (!smart) return true
+        if (musicFolders.any { folder.isWithin(it) }) return true
+        if (musicFolders.isNotEmpty() || systemSound) return false
+        val parts = folder.orEmpty().substringAfter(':').split('/')
+        return parts.none { part -> part.replace(separators, "") in nonMusic } &&
+            parts.zipWithNext().none { (first, second) ->
+                first == "android" && second in setOf("data", "obb")
+            }
+    }
+
+    private fun String?.isWithin(parent: String) =
+        this != null && (this == parent || startsWith("$parent/"))
+
+    companion object {
+        private val separators = Regex("[^\\p{L}\\p{N}]")
+        private val nonMusic = setOf(
+            "call", "calls", "callrecord", "callrecords", "callrecording", "callrecordings",
+            "callrecorder", "phonerecord", "phonerecordings", "phonerecorder",
+            "record", "recorder", "recordings", "recording", "soundrecord",
+            "soundrecorder", "soundrecordings", "voicerecord", "voicerecorder",
+            "voicerecordings", "voice", "voicenotes", "voicemessages", "telegramaudio",
+            "whatsappvoicenotes", "whatsappaudio", "tgaudio", "sent", "cache", "audiocache",
+            "ringtones", "ringtone", "alarms", "alarm", "notifications", "notification",
+            "systemsounds", "ui", "записизвонков", "диктофон", "голосовыесообщения",
+        )
+    }
+}
+
+internal fun scanFolder(volume: String?, relativePath: String?, absolutePath: String?): String? {
+    val directory = relativePath ?: absolutePath?.substringBeforeLast('/', "") ?: return null
+    val normalized = directory.replace('\\', '/').split('/').map { it.trim() }
+        .filter(String::isNotEmpty).joinToString("/").lowercase(Locale.ROOT)
+    return "${volume.orEmpty().lowercase(Locale.ROOT)}:$normalized"
+}

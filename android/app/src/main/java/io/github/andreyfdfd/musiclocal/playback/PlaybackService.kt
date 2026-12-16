@@ -67,8 +67,7 @@ class PlaybackService : MediaSessionService() {
     private var mix: SavedMix? = null
     private var mixStartJob: Job? = null
     private var cycleJob: Job? = null
-    private data class ActiveListen(val session: ListeningSession, val startedElapsed: Long)
-    private var activeListen: ActiveListen? = null
+    private val listening = ListeningTracker()
     private val failedUris = mutableSetOf<String>()
 
     private val listener = object : Player.Listener {
@@ -83,7 +82,6 @@ class PlaybackService : MediaSessionService() {
             if (events.containsAny(Player.EVENT_IS_PLAYING_CHANGED, Player.EVENT_MEDIA_ITEM_TRANSITION)) {
                 if (events.contains(Player.EVENT_MEDIA_ITEM_TRANSITION) || !player.isPlaying) {
                     saveListeningCheckpoint(finished = true)
-                    activeListen = null
                 }
                 beginListening()
             }
@@ -158,6 +156,13 @@ class PlaybackService : MediaSessionService() {
             .setCallback(SessionCallback())
             .build()
         player.addListener(listener)
+        scope.launch {
+            app.library.exclusions.collect { excluded ->
+                if (excluded.isNotEmpty()) for (index in player.mediaItemCount - 1 downTo 0) {
+                    if (player.getMediaItemAt(index).mediaId in excluded) player.removeMediaItem(index)
+                }
+            }
+        }
         restoreIfEmpty()
     }
 
@@ -180,12 +185,20 @@ class PlaybackService : MediaSessionService() {
             val settings = app.preferences.options.filterNotNull().first()
             if (!settings[LunarToggle.Queue]) return@launch
             val saved = store.load() ?: return@launch
+            val excluded = try {
+                app.library.queueExclusions(settings.scanRules)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: RuntimeException) {
+                Log.w("MusicLocal", "Could not check restored queue against library rules", error)
+                return@launch
+            }
             val started = SystemClock.elapsedRealtime()
             val restored = withContext(Dispatchers.IO) {
                 val checkedUris = mutableMapOf<QueueTrack, Boolean>()
                 saved.withReadableTracks { track ->
                     ensureActive()
-                    checkedUris.getOrPut(track) {
+                    track.contentUri !in excluded && checkedUris.getOrPut(track) {
                         val uri = track.contentUri.toUri()
                         val portableId = track.portableMediaId
                         if (portableId == null) contentResolver.canOpenAudio(uri)
@@ -267,7 +280,7 @@ class PlaybackService : MediaSessionService() {
     ) = try {
         withContext(Dispatchers.Default) {
             val catalog = app.mixes.value ?: app.library.mixes.first()
-            catalog.cycle(category, previous, unavailable).map { it.mediaItem(category) }
+            catalog.cycle(category, previous, unavailable + app.library.exclusions.value).map { it.mediaItem(category) }
         }
     } catch (error: CancellationException) {
         throw error
@@ -334,10 +347,10 @@ class PlaybackService : MediaSessionService() {
     }
 
     private fun beginListening() {
-        if (!player.isPlaying || activeListen != null) return
+        if (!player.isPlaying || listening.active) return
         val item = player.currentMediaItem ?: return
         val track = item.queueTrack()
-        activeListen = ActiveListen(
+        listening.begin(
             ListeningSession(
                 UUID.randomUUID().toString().replace("-", ""), track.contentUri, track.portableMediaId,
                 track.title, track.artist, System.currentTimeMillis(), 0, album = track.album,
@@ -347,14 +360,7 @@ class PlaybackService : MediaSessionService() {
     }
 
     private fun saveListeningCheckpoint(finished: Boolean = false) {
-        val active = activeListen ?: return
-        val elapsed = SystemClock.elapsedRealtime() - active.startedElapsed
-        if (elapsed > 0) {
-            app.saveListeningSession(active.session.copy(
-                listenedMs = elapsed,
-                endedAtMs = (active.session.startedAtMs + elapsed).takeIf { finished },
-            ))
-        }
+        listening.checkpoint(SystemClock.elapsedRealtime(), finished)?.let(app::saveListeningSession)
     }
 
     private fun updatePositionCheckpoint() {

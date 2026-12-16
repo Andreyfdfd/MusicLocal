@@ -1,6 +1,7 @@
 package io.github.andreyfdfd.musiclocal
 
 import android.content.Context
+import io.github.andreyfdfd.musiclocal.library.ScanRules
 import androidx.core.content.edit
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -27,6 +28,7 @@ internal data class LunarOptions(
     private val enabled: Set<LunarToggle> = LunarToggle.entries.filter { it.default }.toSet(),
     val lastSection: String? = null,
     val recentQueries: List<String> = emptyList(),
+    val scanRules: ScanRules = ScanRules(),
 ) {
     operator fun get(toggle: LunarToggle) = toggle in enabled
 
@@ -51,8 +53,23 @@ internal class LunarPreferences(context: Context, scope: CoroutineScope) {
                 } catch (_: IllegalArgumentException) {
                     emptyList()
                 },
+                ScanRules(
+                    storage.getBoolean("smart_scan", true),
+                    storage.getStringSet("music_folders", emptySet()).orEmpty().toSet(),
+                    storage.getStringSet("excluded_folders", emptySet()).orEmpty().toSet(),
+                ),
             )
         }
+    }
+
+    fun setScanRules(rules: ScanRules) {
+        val current = mutableOptions.value ?: return
+        storage.edit {
+            putBoolean("smart_scan", rules.smart)
+            putStringSet("music_folders", rules.musicFolders)
+            putStringSet("excluded_folders", rules.excludedFolders)
+        }
+        mutableOptions.value = current.copy(scanRules = rules)
     }
 
     fun setMotion(mode: MotionMode) {

@@ -68,6 +68,12 @@ abstract class TrackDao {
     @Query("SELECT * FROM tracks WHERE available = 1 AND portableMediaId = :mediaId ORDER BY contentUri")
     abstract suspend fun candidates(mediaId: String): List<LocalTrack>
 
+    @Query("""
+        SELECT * FROM tracks WHERE available = 1 AND (portableMediaId IN (:identities) OR contentUri IN (:identities))
+        ORDER BY contentUri
+    """)
+    abstract suspend fun byIdentities(identities: List<String>): List<LocalTrack>
+
     @Upsert
     protected abstract suspend fun upsert(tracks: List<LocalTrack>)
 
@@ -76,7 +82,9 @@ abstract class TrackDao {
 
     /** Called after the scan completes and its mounted volumes are checked. */
     @Transaction
-    open suspend fun reconcile(incoming: List<LocalTrack>, scannedVolumes: Set<String>): IndexChanges {
+    open suspend fun reconcile(
+        incoming: List<LocalTrack>, scannedVolumes: Set<String>, excludedUris: Set<String> = emptySet(),
+    ): IndexChanges {
         val previous = snapshot().associateBy(LocalTrack::contentUri)
         val current = incoming.associateBy(LocalTrack::contentUri)
         val added = current.values.filter { it.contentUri !in previous }
@@ -84,8 +92,8 @@ abstract class TrackDao {
             previous[track.contentUri]?.let { it != track } == true
         }
         val missing = previous.values.filter { it.contentUri !in current }
-        val removed = missing.filter { it.volumeName in scannedVolumes }
-        val unavailable = missing.filter { it.available && it.volumeName !in scannedVolumes }
+        val removed = missing.filter { it.volumeName in scannedVolumes && it.contentUri !in excludedUris }
+        val unavailable = missing.filter { it.available && (it.volumeName !in scannedVolumes || it.contentUri in excludedUris) }
             .map { it.copy(available = false) }
 
         if (added.isNotEmpty() || updated.isNotEmpty() || unavailable.isNotEmpty()) {

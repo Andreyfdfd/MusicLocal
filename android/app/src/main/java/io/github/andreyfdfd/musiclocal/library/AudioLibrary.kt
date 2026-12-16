@@ -28,6 +28,8 @@ import io.github.andreyfdfd.musiclocal.storage.TrackDao
 import io.github.andreyfdfd.musiclocal.storage.UserLibraryDao
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
@@ -79,13 +81,20 @@ internal class AudioLibrary(
     private val scanLock = Mutex()
     private val resolver = context.contentResolver
 
-    suspend fun refresh() = scanLock.withLock {
+    private val scannedFolders = MutableStateFlow<Set<String>>(emptySet())
+    val folders = scannedFolders.asStateFlow()
+    private val scanExclusions = MutableStateFlow<Set<String>>(emptySet())
+    val exclusions = scanExclusions.asStateFlow()
+
+    suspend fun refresh(rules: ScanRules) = scanLock.withLock {
         val start = SystemClock.elapsedRealtime()
-        val (indexed, volumes) = withContext(Dispatchers.IO) {
+        val (indexed, volumes, excluded) = withContext(Dispatchers.IO) {
             checkPermission()
             val previous = dao.snapshot().associateBy(LocalTrack::contentUri)
             val volumes = mountedVolumes()
-            val indexed = readMediaStore().map { track ->
+            val excluded = mutableSetOf<String>()
+            val folders = mutableSetOf<String>()
+            val indexed = readMediaStore(rules, folders, excluded).map { track ->
                 ensureActive()
                 val cached = previous[track.contentUri]?.takeIf {
                     track.sizeBytes != null &&
@@ -114,10 +123,12 @@ internal class AudioLibrary(
                 metadata.copy(portableMediaId = id).withLibraryKeys()
             }
             check(mountedVolumes() == volumes) { "MediaStore volumes changed during scan" }
-            indexed to volumes
+            scannedFolders.value = folders
+            Triple(indexed, volumes, excluded)
         }
         checkPermission()
-        val changes = dao.reconcile(indexed, volumes)
+        val changes = dao.reconcile(indexed, volumes, excluded)
+        scanExclusions.value = excluded
         Log.i("MusicLocal", "Index: ${indexed.size} scanned, $changes, ${SystemClock.elapsedRealtime() - start} ms")
     }
 
@@ -138,7 +149,16 @@ internal class AudioLibrary(
     suspend fun recap(year: Int) = withContext(Dispatchers.IO) {
         val zone = ZoneId.systemDefault()
         val (start, end) = recapBounds(year, zone)
-        calculateRecap(history.year(start, end), history.earlier(start), zone, genreRules::classify, portraits)
+        val result = calculateRecap(history.year(start, end), history.earlier(start), zone, genreRules::classify, portraits)
+        val identities = (result.tracks.take(5) + result.artists.take(5) + result.albums.take(5))
+            .mapNotNull { it.artworkIdentity }.distinct()
+        val artwork = buildMap {
+            for (track in dao.byIdentities(identities)) {
+                put(track.contentUri, track.contentUri)
+                track.portableMediaId?.let { if (it !in this) put(it, track.contentUri) }
+            }
+        }
+        result.copy(artwork = artwork)
     }
 
     fun observe(request: LibraryRequest): Flow<LibraryContent> {
@@ -223,13 +243,26 @@ internal class AudioLibrary(
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) MediaStore.getExternalVolumeNames(context)
         else emptySet()
 
-    private fun readMediaStore(): List<LocalTrack> {
+    suspend fun queueExclusions(rules: ScanRules): Set<String> = withContext(Dispatchers.IO) {
+        if (!rules.smart && rules.excludedFolders.isEmpty()) return@withContext emptySet()
+        checkPermission()
+        buildSet { readMediaStore(rules, mutableSetOf(), this, metadata = false) }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun readMediaStore(
+        rules: ScanRules, folders: MutableSet<String>, excluded: MutableSet<String>, metadata: Boolean = true,
+    ): List<LocalTrack> {
         val projection = mutableListOf(
-            Media._ID, Media.TITLE, Media.ARTIST, Media.DISPLAY_NAME, Media.SIZE, Media.DATE_MODIFIED,
-            Media.ALBUM, Media.TRACK, Media.DURATION, Media.YEAR,
+            Media._ID, Media.IS_RINGTONE, Media.IS_ALARM, Media.IS_NOTIFICATION,
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) Media.RELATIVE_PATH else Media.DATA,
         )
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) projection += Media.VOLUME_NAME
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        if (metadata) projection += listOf(
+            Media.TITLE, Media.ARTIST, Media.DISPLAY_NAME, Media.SIZE, Media.DATE_MODIFIED,
+            Media.ALBUM, Media.TRACK, Media.DURATION, Media.YEAR,
+        )
+        if (metadata && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             projection += listOf(Media.GENERATION_MODIFIED, Media.ALBUM_ARTIST, Media.GENRE)
         }
 
@@ -239,33 +272,43 @@ internal class AudioLibrary(
 
         return cursor.use {
             val idColumn = it.getColumnIndexOrThrow(Media._ID)
-            val titleColumn = it.getColumnIndexOrThrow(Media.TITLE)
-            val artistColumn = it.getColumnIndexOrThrow(Media.ARTIST)
-            val nameColumn = it.getColumnIndexOrThrow(Media.DISPLAY_NAME)
-            val sizeColumn = it.getColumnIndexOrThrow(Media.SIZE)
-            val modifiedColumn = it.getColumnIndexOrThrow(Media.DATE_MODIFIED)
-            val albumColumn = it.getColumnIndexOrThrow(Media.ALBUM)
-            val trackColumn = it.getColumnIndexOrThrow(Media.TRACK)
+            val titleColumn = it.getColumnIndex(Media.TITLE)
+            val artistColumn = it.getColumnIndex(Media.ARTIST)
+            val nameColumn = it.getColumnIndex(Media.DISPLAY_NAME)
+            val sizeColumn = it.getColumnIndex(Media.SIZE)
+            val modifiedColumn = it.getColumnIndex(Media.DATE_MODIFIED)
+            val albumColumn = it.getColumnIndex(Media.ALBUM)
+            val trackColumn = it.getColumnIndex(Media.TRACK)
             val yearColumn = it.getColumnIndex(Media.YEAR)
             val durationColumn = it.getColumnIndex(Media.DURATION)
-            val albumArtistColumn = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) it.getColumnIndexOrThrow(Media.ALBUM_ARTIST) else -1
-            val genreColumn = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) it.getColumnIndexOrThrow(Media.GENRE) else -1
+            val albumArtistColumn = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) it.getColumnIndex(Media.ALBUM_ARTIST) else -1
+            val genreColumn = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) it.getColumnIndex(Media.GENRE) else -1
             val volumeColumn = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 it.getColumnIndexOrThrow(Media.VOLUME_NAME)
             } else {
                 -1
             }
             val generationColumn = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                it.getColumnIndexOrThrow(Media.GENERATION_MODIFIED)
+                it.getColumnIndex(Media.GENERATION_MODIFIED)
             } else {
                 -1
             }
 
+            val relative = it.getColumnIndex(Media.RELATIVE_PATH)
+            val absolute = it.getColumnIndex(Media.DATA)
+            val soundFlags = listOf(Media.IS_RINGTONE, Media.IS_ALARM, Media.IS_NOTIFICATION).map(it::getColumnIndex)
             buildList {
                 while (it.moveToNext()) {
                     val volume = if (volumeColumn >= 0) it.getString(volumeColumn) else null
                     val collection = volume?.let(Media::getContentUri) ?: Media.EXTERNAL_CONTENT_URI
                     val uri = ContentUris.withAppendedId(collection, it.getLong(idColumn))
+                    val folder = scanFolder(volume, it.tag(relative), it.tag(absolute))
+                    folder?.let(folders::add)
+                    if (!rules.includes(folder, soundFlags.any { flag -> it.nonNegativeLong(flag) == 1L })) {
+                        excluded += uri.toString()
+                        continue
+                    }
+                    if (!metadata) continue
                     val title = it.getString(titleColumn)?.takeIf(String::isNotBlank)
                         ?: it.getString(nameColumn)?.takeIf(String::isNotBlank)
                         ?: uri.lastPathSegment.orEmpty()

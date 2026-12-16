@@ -21,7 +21,7 @@ internal data class RecapRow(
 )
 
 internal data class RecapIdentity(val identity: String, val artist: String?)
-internal data class RecapRank(val title: String, val milliseconds: Long, val sessions: Int)
+internal data class RecapRank(val title: String, val milliseconds: Long, val sessions: Int, val artworkIdentity: String? = null)
 internal data class RecapResult(
     val milliseconds: Long,
     val tracks: List<RecapRank>,
@@ -33,6 +33,8 @@ internal data class RecapResult(
     val newTracks: Int,
     val newArtists: Int,
     val portrait: String,
+    val monthlyMs: List<Long> = emptyList(),
+    val artwork: Map<String, String> = emptyMap(),
 )
 
 private val whitespace = Regex("""\s+""")
@@ -110,7 +112,7 @@ internal fun calculateRecap(
     val rows = sessions.filter { it.listenedMs > 0 }
     fun rank(key: (RecapRow) -> String, label: (RecapRow) -> String): List<RecapRank> =
         rows.groupBy(key).values.map { group ->
-            RecapRank(label(group.first()), group.sumOf { it.listenedMs }, group.size)
+            RecapRank(label(group.first()), group.sumOf { it.listenedMs }, group.size, group.first().identity)
         }.sortedWith(compareByDescending<RecapRank> { it.milliseconds }.thenByDescending { it.sessions }.thenBy { normalize(it.title) })
 
     val total = rows.sumOf { it.listenedMs }
@@ -131,5 +133,6 @@ internal fun calculateRecap(
         rows.distinctBy { it.identity }.count { it.identity !in earlierTracks },
         rows.distinctBy { normalize(it.artist) }.count { !it.artist.isNullOrBlank() && normalize(it.artist) !in earlierArtists },
         rules.choose(artists, genres, total, tracks.firstOrNull()),
+        List(12) { month -> months.entries.firstOrNull { it.key.monthValue == month + 1 }?.value ?: 0L },
     )
 }
