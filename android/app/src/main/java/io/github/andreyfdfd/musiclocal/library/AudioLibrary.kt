@@ -30,6 +30,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.sync.Mutex
@@ -121,6 +122,8 @@ internal class AudioLibrary(
     }
 
     val recent = history.recent(5)
+    val recentAlbums = browse.recentAlbums()
+    suspend fun tracksInAlbum(group: LibraryGroup) = browse.albumTracks(group.key, group.qualifier).first()
     fun playingTrack(uri: String) = browse.playingTrack(uri)
 
     private val portraits by lazy {
@@ -143,7 +146,7 @@ internal class AudioLibrary(
         if (request.searching) {
             val pattern = searchPattern(request.query)
             return combine(
-                browse.searchTracks(pattern, sort), browse.searchAlbums(pattern), browse.searchArtists(pattern),
+                browse.searchTracks(pattern, sort, searchKey(request.query).replace('ё', 'е')), browse.searchAlbums(pattern), browse.searchArtists(pattern),
                 browse.searchGenres(pattern), userLibrary.searchPlaylists(pattern),
             ) { tracks, albums, artists, genres, matchingPlaylists ->
                 LibraryContent(tracks, albums, artists, genres, matchingPlaylists)
@@ -223,7 +226,7 @@ internal class AudioLibrary(
     private fun readMediaStore(): List<LocalTrack> {
         val projection = mutableListOf(
             Media._ID, Media.TITLE, Media.ARTIST, Media.DISPLAY_NAME, Media.SIZE, Media.DATE_MODIFIED,
-            Media.ALBUM, Media.TRACK,
+            Media.ALBUM, Media.TRACK, Media.DURATION, Media.YEAR,
         )
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) projection += Media.VOLUME_NAME
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -243,6 +246,8 @@ internal class AudioLibrary(
             val modifiedColumn = it.getColumnIndexOrThrow(Media.DATE_MODIFIED)
             val albumColumn = it.getColumnIndexOrThrow(Media.ALBUM)
             val trackColumn = it.getColumnIndexOrThrow(Media.TRACK)
+            val yearColumn = it.getColumnIndex(Media.YEAR)
+            val durationColumn = it.getColumnIndex(Media.DURATION)
             val albumArtistColumn = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) it.getColumnIndexOrThrow(Media.ALBUM_ARTIST) else -1
             val genreColumn = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) it.getColumnIndexOrThrow(Media.GENRE) else -1
             val volumeColumn = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -277,6 +282,8 @@ internal class AudioLibrary(
                             album = it.tag(albumColumn),
                             albumArtist = it.tag(albumArtistColumn),
                             genre = it.tag(genreColumn),
+                            durationMs = it.nonNegativeLong(durationColumn)?.takeIf { duration -> duration > 0 },
+                            year = it.nonNegativeLong(yearColumn)?.takeIf { year -> year in 1..9999 }?.toInt(),
                             trackNumber = it.nonNegativeLong(trackColumn)?.toInt()?.takeIf { number -> number > 0 },
                         )
                     )

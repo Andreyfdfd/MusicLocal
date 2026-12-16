@@ -1,5 +1,10 @@
 package io.github.andreyfdfd.musiclocal.ui
 
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -20,11 +25,8 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -40,22 +42,23 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import androidx.lifecycle.repeatOnLifecycle
+import io.github.andreyfdfd.musiclocal.LunarOptions
+import io.github.andreyfdfd.musiclocal.LunarToggle
 import io.github.andreyfdfd.musiclocal.MotionMode
+import androidx.compose.ui.geometry.Offset
 import io.github.andreyfdfd.musiclocal.R
-import kotlinx.coroutines.isActive
 import kotlin.math.sin
 import io.github.andreyfdfd.musiclocal.library.LibraryViewModel
 import io.github.andreyfdfd.musiclocal.mix.ALL_MUSIC
 import io.github.andreyfdfd.musiclocal.mix.MixOption
 
 @Composable
-internal fun LunarMixCard(model: LibraryViewModel, enabled: Boolean, motion: MotionMode?) {
+internal fun LunarMixCard(model: LibraryViewModel, enabled: Boolean, options: LunarOptions?) {
     val catalog by model.mixes.collectAsStateWithLifecycle()
     val playback by model.mixPlayback.collectAsStateWithLifecycle()
-    val options = catalog?.options ?: emptyList()
+    val categories = catalog?.options ?: emptyList()
     val category = playback.category ?: ALL_MUSIC
-    val count = if (enabled) options.firstOrNull { it.id == category }?.count ?: 0 else 0
+    val count = if (enabled) categories.firstOrNull { it.id == category }?.count ?: 0 else 0
     val canPlay = enabled && playback.ready
     val canToggle = canPlay && (count > 0 || playback.category != null)
     val shape = RoundedCornerShape(LunarFlow.heroRadius)
@@ -69,7 +72,7 @@ internal fun LunarMixCard(model: LibraryViewModel, enabled: Boolean, motion: Mot
         Modifier.fillMaxWidth().clip(shape).background(LunarFlow.deepBackground).border(1.dp, LunarFlow.border, shape),
     ) {
         BoxWithConstraints(Modifier.fillMaxWidth().heightIn(min = 160.dp)) {
-            LunarWave(motion, Modifier.matchParentSize())
+            LunarBackground(options, Modifier.matchParentSize())
             Image(
                 painterResource(R.drawable.local_music_moon), null,
                 Modifier.align(Alignment.CenterEnd).padding(end = LunarFlow.small)
@@ -103,7 +106,7 @@ internal fun LunarMixCard(model: LibraryViewModel, enabled: Boolean, motion: Mot
             horizontalArrangement = Arrangement.spacedBy(LunarFlow.small),
         ) {
             val fallback = MixOption(category, stringResource(R.string.mix_all), 0)
-            for (option in if (enabled) options.ifEmpty { listOf(fallback) } else listOf(fallback)) {
+            for (option in if (enabled) categories.ifEmpty { listOf(fallback) } else listOf(fallback)) {
                 FilterChip(
                     selected = option.id == category,
                     onClick = { if (option.id != playback.category) model.playMix(option.id) },
@@ -137,26 +140,33 @@ internal fun mixGenreLabel(id: String, fallback: String = id): String {
 }
 
 @Composable
-private fun LunarWave(motion: MotionMode?, modifier: Modifier) {
-    val phase = remember { mutableFloatStateOf(0f) }
+private fun LunarBackground(options: LunarOptions?, modifier: Modifier) {
+    val wave = options?.get(LunarToggle.Wave) ?: true
+    val dust = options?.get(LunarToggle.Stardust) ?: true
+    if (!wave && !dust) return
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    LaunchedEffect(lifecycle, motion) {
-        phase.floatValue = 0f
-        if (motion != MotionMode.Full) return@LaunchedEffect
-        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
-            val start = withFrameNanos { it }
-            while (isActive) {
-                withFrameNanos { phase.floatValue = ((it - start) % 12_000_000_000L) / 12_000_000_000f * 6.2831855f }
-            }
-        }
-    }
+    val lifecycleState by lifecycle.currentStateFlow.collectAsState()
+    val animatedPhase = if (options?.motion == MotionMode.Full && lifecycleState.isAtLeast(Lifecycle.State.STARTED)) {
+        rememberInfiniteTransition(label = "Lunar background").animateFloat(
+            initialValue = 0f, targetValue = 6.2831855f,
+            animationSpec = infiniteRepeatable(tween(12_000, easing = LinearEasing)),
+            label = "Lunar phase",
+        )
+    } else null
 
     Canvas(modifier) {
-        for (line in 0..4) {
+        val phase = animatedPhase?.value ?: 0f
+        if (dust) for (spark in 1..16) {
+            val x = ((spark * 31) % 97) / 97f
+            val y = ((spark * 47) % 93) / 93f
+            val opacity = 0.18f + 0.10f * sin(spark + phase)
+            drawCircle(LunarFlow.accent.copy(alpha = opacity), (1f + spark % 3 / 2f).dp.toPx(), Offset(x * size.width, y * size.height))
+        }
+        if (wave) for (line in 0..4) {
             val path = Path()
             for (step in 0..48) {
                 val x = step / 48f
-                val wave = sin(x * 9f + phase.floatValue + line * 0.21f)
+                val wave = sin(x * 9f + phase + line * 0.21f)
                 val swell = sin(x * 3.1415927f)
                 val y = size.height * (0.73f + line * 0.025f + wave * swell * (0.05f + x * 0.08f))
                 if (step == 0) path.moveTo(x * size.width, y) else path.lineTo(x * size.width, y)

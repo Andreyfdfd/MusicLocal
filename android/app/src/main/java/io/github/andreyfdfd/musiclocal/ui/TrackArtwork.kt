@@ -28,6 +28,11 @@ private object ArtworkCache {
     private val missing = LruCache<String, Boolean>(512)
     private val reads = Semaphore(2)
 
+    fun clear() {
+        images.evictAll()
+        missing.evictAll()
+    }
+
     suspend fun load(context: Context, uri: String, mediaId: String?, maxEdge: Int): Bitmap? =
         withContext(Dispatchers.IO) {
             val key = "${mediaId ?: uri}:$maxEdge"
@@ -63,6 +68,8 @@ private object ArtworkCache {
             }
         }
 }
+
+internal fun clearCoverCache() = ArtworkCache.clear()
 
 @Composable
 internal fun TrackArtwork(

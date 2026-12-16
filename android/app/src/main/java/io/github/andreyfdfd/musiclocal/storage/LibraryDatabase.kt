@@ -39,6 +39,8 @@ data class LocalTrack(
     val albumArtist: String? = null,
     val genre: String? = null,
     val trackNumber: Int? = null,
+    val durationMs: Long? = null,
+    val year: Int? = null,
     @ColumnInfo(defaultValue = "0") val legacyTagsRead: Boolean = false,
     @ColumnInfo(defaultValue = "''") val titleKey: String = "",
     @ColumnInfo(defaultValue = "''") val artistKey: String = "",
@@ -96,12 +98,13 @@ abstract class TrackDao {
 
 @Database(
     entities = [LocalTrack::class, Favorite::class, Playlist::class, PlaylistEntry::class, ListeningSession::class],
-    version = 5,
+    version = 6,
     autoMigrations = [
         AutoMigration(from = 1, to = 2),
         AutoMigration(from = 2, to = 3, spec = NormalizeLibraryMigration::class),
         AutoMigration(from = 3, to = 4),
         AutoMigration(from = 4, to = 5),
+        AutoMigration(from = 5, to = 6),
     ],
 )
 abstract class LibraryDatabase : RoomDatabase() {

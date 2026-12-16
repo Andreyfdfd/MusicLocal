@@ -62,6 +62,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.andreyfdfd.musiclocal.R
+import io.github.andreyfdfd.musiclocal.LunarToggle
 import io.github.andreyfdfd.musiclocal.library.GroupKind
 import io.github.andreyfdfd.musiclocal.library.LibraryContent
 import io.github.andreyfdfd.musiclocal.library.LibraryPage
@@ -88,17 +89,20 @@ internal fun MusicHome(
     onSettings: () -> Unit,
     onLanguage: () -> Unit,
 ) {
-    val motion by model.preferences.motion.collectAsStateWithLifecycle()
+    val options by model.preferences.options.collectAsStateWithLifecycle()
+    val motion = options?.motion
     var destination by rememberSaveable { mutableStateOf(Destination.Home) }
     var collectionSection by rememberSaveable { mutableStateOf(LibrarySection.Tracks) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var recapOpen by rememberSaveable { mutableStateOf(false) }
+    var initializedSection by rememberSaveable { mutableStateOf(false) }
     val screenState = rememberSaveableStateHolder()
     val focus = LocalFocusManager.current
     fun navigate(target: Destination) {
         if (target == destination) return
         focus.clearFocus()
         destination = target
+        model.preferences.rememberSection(target.name)
         when (target) {
             Destination.Collection -> model.select(collectionSection)
             Destination.Favorites -> model.select(LibrarySection.Favorites)
@@ -106,8 +110,19 @@ internal fun MusicHome(
                 model.select(LibrarySection.Tracks)
                 model.search(searchQuery)
             }
-            Destination.Home, Destination.Settings -> Unit
+            Destination.Home -> model.select(LibrarySection.Tracks)
+            Destination.Settings -> Unit
         }
+    }
+    LaunchedEffect(options) {
+        val settings = options ?: return@LaunchedEffect
+        if (!initializedSection) {
+            initializedSection = true
+            if (destination == Destination.Home && settings[LunarToggle.Section]) {
+                Destination.entries.firstOrNull { it.name == settings.lastSection }?.let(::navigate)
+            }
+        }
+        model.preferences.rememberSection(destination.name)
     }
     LaunchedEffect(model) {
         val existing = model.request.value
@@ -124,6 +139,7 @@ internal fun MusicHome(
     val result by model.result.collectAsStateWithLifecycle()
     val status by model.status.collectAsStateWithLifecycle()
     val recent by model.recent.collectAsStateWithLifecycle()
+    val recentAlbums by model.recentAlbums.collectAsStateWithLifecycle()
     val selection by model.selection.collectAsStateWithLifecycle()
     val content = result.takeIf { it.request == request }?.content
     val isSection = request.page is LibraryPage.Section
@@ -132,8 +148,9 @@ internal fun MusicHome(
     LaunchedEffect(model, snackbar, resources) {
         model.messages.collect { snackbar.showSnackbar(resources.getString(it)) }
     }
-    val browsing = destination in listOf(Destination.Collection, Destination.Search, Destination.Favorites)
-    BackHandler(enabled = destination != Destination.Home) {
+    val browsing = destination == Destination.Collection || destination == Destination.Search ||
+        destination == Destination.Favorites || destination == Destination.Home && !isSection
+    BackHandler(enabled = destination != Destination.Home || !isSection) {
         if (browsing && !isSection) model.back() else navigate(Destination.Home)
     }
     val selectSection: (LibrarySection) -> Unit = {
@@ -163,7 +180,7 @@ internal fun MusicHome(
         BoxWithConstraints(Modifier.fillMaxSize().padding(insets).consumeWindowInsets(insets)) {
             val wide = maxWidth >= 700.dp && maxHeight >= 490.dp
             if (destination == Destination.Settings) {
-                LunarSettings(model, motion, model.preferences::setMotion, model::refresh, onSettings, onLanguage)
+                LunarSettings(model, options, model::refresh, onSettings, onLanguage)
                 return@BoxWithConstraints
             }
             Row(Modifier.fillMaxSize()) {
@@ -171,7 +188,7 @@ internal fun MusicHome(
                     SectionRail(request.section, selectSection)
                 }
                 Column(Modifier.weight(1f).fillMaxHeight()) {
-                    if (browsing) LibraryHeader(
+                    if (browsing || destination == Destination.Home && !isSection) LibraryHeader(
                         request, content, status, wide, model, Modifier.fillMaxWidth(),
                         showSearch = destination == Destination.Search,
                         showSections = destination == Destination.Collection,
@@ -184,15 +201,21 @@ internal fun MusicHome(
                     val listKey = if (isSection) "${destination.name}:${if (destination == Destination.Collection) request.section.name else ""}"
                         else "${destination.name}:details"
                     screenState.SaveableStateProvider(listKey) {
+                        if (destination == Destination.Collection && request.page == LibraryPage.Section(LibrarySection.Albums) &&
+                            visible?.albums?.isNotEmpty() == true && status == LibraryStatus.Ready
+                        ) {
+                            AlbumGrid(visible.albums, model, selection.canSelect)
+                            return@SaveableStateProvider
+                        }
                         key(if (isSection) request.query else request.page) {
                             LazyColumn(
                                 modifier = Modifier.fillMaxSize(),
                                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp),
                                 verticalArrangement = Arrangement.spacedBy(4.dp),
                             ) {
-                                if (destination == Destination.Home) {
+                                if (destination == Destination.Home && isSection) {
                                     item(key = "lunar-mix", contentType = "hero") {
-                                        LunarMixCard(model, enabled = !denied, motion = motion)
+                                        LunarMixCard(model, enabled = !denied, options = options)
                                         FlowRow {
                                             TextButton(onClick = { navigate(Destination.Collection) }) {
                                                 Text(stringResource(R.string.browse_collection))
@@ -201,7 +224,7 @@ internal fun MusicHome(
                                         }
                                     }
                                 }
-                                if (destination == Destination.Home && recent.isNotEmpty()) {
+                                if (destination == Destination.Home && isSection && recent.isNotEmpty()) {
                                     item(key = "recent-header") { GroupHeading(R.string.recently_played) }
                                     items(recent, key = { "recent:${it.key}" }) { track ->
                                         TrackRow(
@@ -213,6 +236,24 @@ internal fun MusicHome(
                                             onAdd = { model.showDialog(PlaylistDialog.Pick(track)) },
                                             onRemove = null, onMoveUp = null, onMoveDown = null,
                                         )
+                                    }
+                                }
+                                if (destination == Destination.Home && isSection && !denied && recentAlbums.isNotEmpty()) {
+                                    item(key = "recent-albums") {
+                                        GroupHeading(R.string.recent_albums)
+                                        RecentAlbums(recentAlbums, model, selection.canSelect)
+                                    }
+                                }
+                                if (request.page is LibraryPage.Playlist && visible?.tracks?.any { it.contentUri != null } == true && !denied) {
+                                    item(key = "play-playlist") {
+                                        FlowRow {
+                                            TextButton(onClick = { model.playPlaylist(false) }, enabled = selection.canSelect) {
+                                                Text(stringResource(R.string.play))
+                                            }
+                                            TextButton(onClick = { model.playPlaylist(true) }, enabled = selection.canSelect) {
+                                                Text(stringResource(R.string.shuffle_on))
+                                            }
+                                        }
                                     }
                                 }
                                 if (denied) item(key = "permission", contentType = "message") {
@@ -238,8 +279,23 @@ internal fun MusicHome(
                                     }
                                 } else if (blankSearch && !denied && status == LibraryStatus.Ready && !result.failed) {
                                     item(key = "search-prompt") {
-                                        LunarCat()
+                                        LunarCat(motion = motion, react = options?.get(LunarToggle.CatReaction) == true)
                                         LibraryMessage(R.string.search_prompt)
+                                        if (!options?.recentQueries.isNullOrEmpty()) {
+                                            GroupHeading(R.string.recent_searches)
+                                            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                for (query in options?.recentQueries.orEmpty()) {
+                                                    FilterChip(selected = false, onClick = {
+                                                        searchQuery = query
+                                                        model.preferences.rememberSearch(query)
+                                                        model.search(query)
+                                                    }, label = { Text(query, maxLines = 1, overflow = TextOverflow.Ellipsis) })
+                                                }
+                                            }
+                                            TextButton(onClick = model.preferences::clearSearchHistory) {
+                                                Text(stringResource(R.string.search_history_clear))
+                                            }
+                                        }
                                     }
                                 } else if (browsing && visible?.isEmpty == true && !result.failed && status != LibraryStatus.Error) {
                                     item(key = "empty", contentType = "message") {
@@ -311,7 +367,7 @@ private fun LibraryHeader(
             }
         }
         if (page is LibraryPage.Section) {
-            if (showSearch) SearchField(request.query, onSearch)
+            if (showSearch) SearchField(request.query, onSearch) { model.preferences.rememberSearch(request.query) }
             if (showSections && !wide) SectionChips(request.section, onSelect)
         } else if (page is LibraryPage.Group && page.group.subtitle != null) {
             Text(
@@ -325,7 +381,7 @@ private fun LibraryHeader(
 }
 
 @Composable
-private fun SearchField(query: String, onChange: (String) -> Unit) {
+private fun SearchField(query: String, onChange: (String) -> Unit, onSubmit: () -> Unit) {
     val keyboard = LocalSoftwareKeyboardController.current
     OutlinedTextField(
         value = query,
@@ -338,7 +394,7 @@ private fun SearchField(query: String, onChange: (String) -> Unit) {
         } else null,
         shape = RoundedCornerShape(LunarFlow.cardRadius),
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-        keyboardActions = KeyboardActions(onSearch = { keyboard?.hide() }),
+        keyboardActions = KeyboardActions(onSearch = { onSubmit(); keyboard?.hide() }),
         singleLine = true,
     )
 }
@@ -394,7 +450,7 @@ private fun LazyListScope.BrowseRows(
             selected = selected,
             playable = canRead && selection.canSelect && track.contentUri != null,
             unavailable = !canRead || track.contentUri == null,
-            onPlay = { focus.clearFocus(); model.play(track) },
+            onPlay = { focus.clearFocus(); model.preferences.rememberSearch(request.query); model.play(track) },
             onFavorite = { model.toggleFavorite(track) },
             onAdd = { model.showDialog(PlaylistDialog.Pick(track)) },
             onRemove = playlist?.let { { model.removeFromPlaylist(it.id, track) } },
@@ -417,14 +473,14 @@ private fun LazyListScope.BrowseRows(
         }
         items(groups, key = { "group:$kind:${it.key.length}:${it.key}${it.qualifier}" }, contentType = { "group" }) {
             val focus = LocalFocusManager.current
-            GroupRow(kind, it) { focus.clearFocus(); model.openGroup(kind, it) }
+            GroupRow(kind, it) { focus.clearFocus(); model.preferences.rememberSearch(request.query); model.openGroup(kind, it) }
         }
     }
     if (request.searching && content.playlists.isNotEmpty()) {
         item(key = "playlists-header", contentType = "heading") { GroupHeading(R.string.playlists) }
     }
     items(content.playlists, key = { "playlist:${it.id}" }, contentType = { "group" }) {
-        PlaylistRow(it) { model.openPlaylist(it) }
+        PlaylistRow(it) { model.preferences.rememberSearch(request.query); model.openPlaylist(it) }
     }
 }
 

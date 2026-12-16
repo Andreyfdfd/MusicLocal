@@ -23,7 +23,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -36,7 +35,9 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
+import io.github.andreyfdfd.musiclocal.LunarToggle
 import io.github.andreyfdfd.musiclocal.MotionMode
 import io.github.andreyfdfd.musiclocal.R
 import io.github.andreyfdfd.musiclocal.library.LibraryViewModel
@@ -59,7 +60,8 @@ internal fun LunarRecap(model: LibraryViewModel, motion: MotionMode?, onClose: (
     val currentYear = LocalDate.now().year
     var year by rememberSaveable { mutableIntStateOf(currentYear) }
     var scene by rememberSaveable { mutableIntStateOf(0) }
-    var auto by rememberSaveable { mutableStateOf(false) }
+    val options by model.preferences.options.collectAsStateWithLifecycle()
+    val auto = options?.get(LunarToggle.RecapAuto) == true
     var replay by rememberSaveable { mutableIntStateOf(0) }
     val earliest by produceState(currentYear, model) {
         try {
@@ -139,7 +141,7 @@ internal fun LunarRecap(model: LibraryViewModel, motion: MotionMode?, onClose: (
                                 TextButton(onClick = { scene-- }, enabled = scene > 0) { Text(stringResource(R.string.back)) }
                                 TextButton(onClick = { scene++ }, enabled = scene < scenes.lastIndex) { Text(stringResource(R.string.recap_next)) }
                                 TextButton(onClick = { replay++ }) { Text(stringResource(R.string.recap_replay)) }
-                                FilterChip(selected = auto, onClick = { auto = !auto }, label = { Text(stringResource(R.string.recap_auto)) })
+                                FilterChip(selected = auto, onClick = { model.preferences.set(LunarToggle.RecapAuto, !auto) }, label = { Text(stringResource(R.string.recap_auto)) })
                             }
                         }
                     }

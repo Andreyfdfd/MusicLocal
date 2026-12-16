@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Geometry and palette from the original Lunar Cat asset in Music Local 2.2.0. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="180dp" android:height="125dp"
+    android:viewportWidth="360" android:viewportHeight="250">
+    <path android:pathData="M 292.0,119.0 A 112.0,112.0 0 1,1 68.0,119.0 A 112.0,112.0 0 1,1 292.0,119.0 Z" android:strokeColor="#d4b52c" android:strokeAlpha=".086" />
+    <path android:pathData="M 283.0,119.0 A 103.0,103.0 0 1,1 77.0,119.0 A 103.0,103.0 0 1,1 283.0,119.0 Z" android:strokeColor="#d4b52c" android:strokeAlpha=".165" />
+    <path android:pathData="M 261.4205,163.9755 A 94,94 0 1,1 168.4731,23.7094 A 84.5,84.5 0 0,0 261.4205,163.9755 Z" android:fillColor="#d4b52c" />
+    <path android:pathData="M143 191 C126 166 139 137 148 127 L145 96 L166 111 Q183 104 199 112 L222 95 L219 128 C235 153 222 176 205 179 L210 191 Z" android:fillColor="#0c0c0f" android:strokeColor="#d4b52c" android:strokeWidth="1.6" />
+    <path android:pathData="M205 185 C248 213 276 173 252 160 Q239 154 243 169" android:strokeColor="#d4b52c" android:strokeWidth="5" android:strokeLineCap="round" />
+    <path android:pathData="M160 137 Q165 130 170 137 M197 137 Q202 130 207 137 M180 146 L187 146 L183.5 150 Z M175 153 Q179 158 183.5 150 Q188 158 192 153" android:strokeColor="#ffdf00" android:strokeWidth="1.8" />
+    <path android:pathData="M151 146 L136 143 M151 153 L136 150 M216 146 L231 143 M216 153 L231 150" android:strokeColor="#d4b52c" android:strokeWidth=".9" />
+    <path android:pathData="M70 47 H78 M74 43 V51 M282 60 H292 M287 55 V65 M297 112 H301 M299 110 V114 M63 138 H67 M65 136 V140" android:strokeColor="#d4b52c" android:strokeWidth="1.2" />
+    <path android:pathData="M260,166 L296,166 L296,194 L260,194 Z M256,157 L300,157 L300,166 L256,166 Z"
+        android:fillColor="#19191d" android:strokeColor="#d4b52c" android:strokeWidth="2" />
+    <path android:pathData="M278,194 L278,156 C265,156 265,144 271,145 Q277,145 278,156 C289,156 293,145 287,145 Q281,145 278,156"
+        android:strokeColor="#ffdf00" android:strokeWidth="2" android:strokeLineCap="round" />
+</vector>

@@ -10,6 +10,7 @@ import io.github.andreyfdfd.musiclocal.R
 import io.github.andreyfdfd.musiclocal.playback.PlaybackConnection
 import io.github.andreyfdfd.musiclocal.playback.QueueTrack
 import io.github.andreyfdfd.musiclocal.playback.mediaItem
+import io.github.andreyfdfd.musiclocal.updates.UpdateResult
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -60,6 +61,7 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
     val request = mutableRequest.asStateFlow()
     val dialog = mutableDialog.asStateFlow()
     val messages = mutableMessages.asSharedFlow()
+    val recentAlbums = library.recentAlbums.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
     val recent = library.recent.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
     val playlists = library.playlists.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
     val playback = PlaybackConnection(application, viewModelScope)
@@ -70,6 +72,11 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
     private val profileTransfer = (application as MusicLocalApp).profileTransfer
     private val mutableProfileBusy = MutableStateFlow(false)
     val profileBusy = mutableProfileBusy.asStateFlow()
+    private val updates = (application as MusicLocalApp).updates
+    private val mutableUpdateResult = MutableStateFlow<UpdateResult?>(null)
+    private val mutableCheckingUpdate = MutableStateFlow(false)
+    val updateResult = mutableUpdateResult.asStateFlow()
+    val checkingUpdate = mutableCheckingUpdate.asStateFlow()
     val preferences = (application as MusicLocalApp).preferences
     val mixes = (application as MusicLocalApp).mixes
     val mixPlayback = playback.state.map {
@@ -115,6 +122,18 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
         mutableRequest.update {
             if (it.page !is LibraryPage.Section) it.copy(page = LibraryPage.Section(it.section))
             else it.copy(query = "")
+        }
+    }
+
+    fun checkUpdates() {
+        if (mutableCheckingUpdate.value) return
+        mutableCheckingUpdate.value = true
+        viewModelScope.launch {
+            try {
+                mutableUpdateResult.value = updates.check()
+            } finally {
+                mutableCheckingUpdate.value = false
+            }
         }
     }
 
@@ -183,7 +202,36 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
 
     fun playRecent(track: LibraryTrack) = playFrom(track, recent.value)
 
-    private fun playFrom(track: LibraryTrack, tracks: List<LibraryTrack>) {
+    fun playAlbum(group: LibraryGroup) {
+        startPlayback?.cancel()
+        val originatingRequest = request.value
+        viewModelScope.launch {
+            try {
+                val tracks = library.tracksInAlbum(group)
+                if (request.value == originatingRequest) {
+                    tracks.firstOrNull()?.let { playFrom(it, tracks, shuffle = false) }
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                Log.w("MusicLocal", "Could not read album tracks", error)
+                mutableMessages.emit(R.string.library_error)
+            }
+        }
+    }
+
+    fun playPlaylist(shuffle: Boolean) {
+        val current = result.value
+        if (current.request != request.value) return
+        val tracks = current.content?.tracks.orEmpty()
+        if (shuffle) {
+            tracks.filter { it.contentUri != null }.randomOrNull()?.let { playFrom(it, tracks, shuffle = true) }
+        } else {
+            tracks.firstOrNull { it.contentUri != null }?.let { playFrom(it, tracks, shuffle = false) }
+        }
+    }
+
+    private fun playFrom(track: LibraryTrack, tracks: List<LibraryTrack>, shuffle: Boolean? = null) {
         val uri = track.contentUri ?: return
         val requestAtStart = mutableRequest.value
         startPlayback?.cancel()
@@ -196,7 +244,7 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
                 } to index
             }
             if (index >= 0 && requestAtStart == mutableRequest.value && getApplication<Application>().canReadAudio()) {
-                playback.play(items, index)
+                playback.play(items, index, shuffle)
             }
         }
     }

@@ -22,6 +22,7 @@ import androidx.media3.session.SessionResult
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import io.github.andreyfdfd.musiclocal.MainActivity
+import io.github.andreyfdfd.musiclocal.LunarToggle
 import io.github.andreyfdfd.musiclocal.MusicLocalApp
 import io.github.andreyfdfd.musiclocal.library.AudioIdentity
 import io.github.andreyfdfd.musiclocal.library.canOpenAudio
@@ -38,6 +39,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -175,6 +177,8 @@ class PlaybackService : MediaSessionService() {
     private fun restoreIfEmpty() {
         if (hasHadQueue || player.mediaItemCount != 0 || !canReadAudio() || restoreJob?.isActive == true) return
         restoreJob = scope.launch {
+            val settings = app.preferences.options.filterNotNull().first()
+            if (!settings[LunarToggle.Queue]) return@launch
             val saved = store.load() ?: return@launch
             val started = SystemClock.elapsedRealtime()
             val restored = withContext(Dispatchers.IO) {
@@ -198,8 +202,8 @@ class PlaybackService : MediaSessionService() {
             changingQueue = true
             try {
                 mix = readable.mix
-                player.playWhenReady = false
-                player.setMediaItems(items, index, readable.positionMs)
+                player.playWhenReady = settings[LunarToggle.Autoplay]
+                player.setMediaItems(items, index, if (settings[LunarToggle.Position]) readable.positionMs else 0L)
                 player.setShuffleOrder(
                     ShuffleOrder.DefaultShuffleOrder(readable.shuffleOrder.toIntArray(), System.nanoTime())
                 )

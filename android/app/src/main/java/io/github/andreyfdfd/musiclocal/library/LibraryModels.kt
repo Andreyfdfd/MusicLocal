@@ -28,6 +28,8 @@ internal data class LibraryGroup(
     val title: String,
     val subtitle: String?,
     val trackCount: Int,
+    val artworkUri: String? = null,
+    val year: Int? = null,
 )
 
 internal data class LibraryTrack(
@@ -39,6 +41,7 @@ internal data class LibraryTrack(
     val album: String?,
     val favorite: Boolean,
     val listenedAtMs: Long? = null,
+    val durationMs: Long? = null,
 )
 
 internal data class LibraryPlaylist(val id: String, val name: String, val trackCount: Int)

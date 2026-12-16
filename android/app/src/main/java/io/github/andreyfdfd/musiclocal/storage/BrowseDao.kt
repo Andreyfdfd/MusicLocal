@@ -7,26 +7,28 @@ import io.github.andreyfdfd.musiclocal.library.LibraryTrack
 import kotlinx.coroutines.flow.Flow
 
 private const val TRACKS =
-    "SELECT t.contentUri AS `key`, t.contentUri, t.portableMediaId AS mediaId, t.title, t.artist, t.album, " +
+    "SELECT t.contentUri AS `key`, t.contentUri, t.portableMediaId AS mediaId, t.title, t.artist, t.album, t.durationMs, " +
         "(f.mediaId IS NOT NULL) AS favorite, NULL AS listenedAtMs FROM tracks t LEFT JOIN favorites f ON f.mediaId = t.portableMediaId " +
         "WHERE t.available = 1"
-private const val ORDER =
-    " ORDER BY CASE :sort WHEN 'Artist' THEN t.artistKey WHEN 'Album' THEN t.albumKey ELSE t.titleKey END, " +
+private const val ORDER_COLUMNS =
+    "CASE :sort WHEN 'Artist' THEN t.artistKey WHEN 'Album' THEN t.albumKey ELSE t.titleKey END, " +
         "CASE WHEN :sort = 'Album' THEN t.albumArtistKey ELSE '' END, " +
         "CASE WHEN :sort = 'Album' THEN t.trackNumber ELSE NULL END, t.titleKey, t.contentUri"
+private const val ORDER = " ORDER BY " + ORDER_COLUMNS
 private const val TRACK_SEARCH =
     " AND (replace(t.titleKey, 'ё', 'е') LIKE :pattern ESCAPE '\\' OR replace(t.artistKey, 'ё', 'е') LIKE :pattern ESCAPE '\\' " +
         "OR replace(t.albumKey, 'ё', 'е') LIKE :pattern ESCAPE '\\')"
 private const val ALBUMS =
     "SELECT albumKey AS `key`, albumArtistKey AS qualifier, MIN(album) AS title, " +
-        "MIN(COALESCE(albumArtist, artist)) AS subtitle, COUNT(*) AS trackCount " +
+        "MIN(COALESCE(albumArtist, artist)) AS subtitle, COUNT(*) AS trackCount, " +
+        "MIN(contentUri) AS artworkUri, MIN(year) AS year " +
         "FROM tracks WHERE available = 1 AND albumKey <> ''"
 private const val ARTISTS =
-    "SELECT artistKey AS `key`, '' AS qualifier, MIN(artist) AS title, NULL AS subtitle, COUNT(*) AS trackCount " +
+    "SELECT artistKey AS `key`, '' AS qualifier, MIN(artist) AS title, NULL AS subtitle, COUNT(*) AS trackCount, NULL AS artworkUri, NULL AS year " +
         "FROM tracks WHERE available = 1 AND artistKey <> ''"
 private const val ALBUM_ORDER = " GROUP BY albumKey, albumArtistKey ORDER BY albumKey, albumArtistKey"
 private const val GENRES =
-    "SELECT genreKey AS `key`, '' AS qualifier, MIN(genre) AS title, NULL AS subtitle, COUNT(*) AS trackCount " +
+    "SELECT genreKey AS `key`, '' AS qualifier, MIN(genre) AS title, NULL AS subtitle, COUNT(*) AS trackCount, NULL AS artworkUri, NULL AS year " +
         "FROM tracks WHERE available = 1 AND genreKey <> ''"
 private const val GENRE_ORDER = " GROUP BY genreKey ORDER BY genreKey"
 private const val ARTIST_ORDER = " GROUP BY artistKey ORDER BY artistKey"
@@ -35,7 +37,7 @@ private const val REPRESENTATIVE =
         "WHERE a.available = 1 AND a.portableMediaId = s.mediaId ORDER BY a.contentUri LIMIT 1)"
 private const val SAVED_TRACK =
     "SELECT s.mediaId AS `key`, t.contentUri, s.mediaId, COALESCE(t.title, s.title) AS title, " +
-        "CASE WHEN t.contentUri IS NULL THEN s.artist ELSE t.artist END AS artist, t.album, "
+        "CASE WHEN t.contentUri IS NULL THEN s.artist ELSE t.artist END AS artist, t.album, t.durationMs, "
 
 @Dao
 internal interface BrowseDao {
@@ -45,11 +47,15 @@ internal interface BrowseDao {
     @Query("$TRACKS$ORDER")
     fun allTracks(sort: String): Flow<List<LibraryTrack>>
 
-    @Query("$TRACKS$TRACK_SEARCH$ORDER")
-    fun searchTracks(pattern: String, sort: String): Flow<List<LibraryTrack>>
+    @Query("$TRACKS$TRACK_SEARCH ORDER BY CASE WHEN replace(t.titleKey, 'ё', 'е') = :exact THEN 0 " +
+        "WHEN replace(t.artistKey, 'ё', 'е') = :exact OR replace(t.albumKey, 'ё', 'е') = :exact THEN 1 ELSE 2 END, $ORDER_COLUMNS")
+    fun searchTracks(pattern: String, sort: String, exact: String = ""): Flow<List<LibraryTrack>>
 
     @Query("$ALBUMS$ALBUM_ORDER")
     fun albums(): Flow<List<LibraryGroup>>
+
+    @Query("$ALBUMS GROUP BY albumKey, albumArtistKey ORDER BY MAX(modifiedSeconds) DESC, albumKey, albumArtistKey LIMIT 6")
+    fun recentAlbums(): Flow<List<LibraryGroup>>
 
     @Query("$ALBUMS AND (replace(albumKey, 'ё', 'е') LIKE :pattern ESCAPE '\\' OR replace(albumArtistKey, 'ё', 'е') LIKE :pattern ESCAPE '\\')$ALBUM_ORDER")
     fun searchAlbums(pattern: String): Flow<List<LibraryGroup>>

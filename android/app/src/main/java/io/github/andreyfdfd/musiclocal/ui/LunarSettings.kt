@@ -9,7 +9,18 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import io.github.andreyfdfd.musiclocal.BuildConfig
 import io.github.andreyfdfd.musiclocal.library.LibraryViewModel
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.Role
+import androidx.compose.foundation.layout.Row
+import androidx.compose.material3.Switch
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
@@ -29,20 +40,24 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import io.github.andreyfdfd.musiclocal.LunarOptions
+import io.github.andreyfdfd.musiclocal.LunarToggle
 import io.github.andreyfdfd.musiclocal.MotionMode
 import io.github.andreyfdfd.musiclocal.R
+import io.github.andreyfdfd.musiclocal.updates.UpdateResult
 
 @Composable
 internal fun LunarSettings(
     model: LibraryViewModel,
-    motion: MotionMode?,
-    onMotion: (MotionMode) -> Unit,
+    options: LunarOptions?,
     onRefresh: () -> Unit,
     onPermissions: () -> Unit,
     onLanguage: () -> Unit,
 ) {
     val context = LocalContext.current
     val profileBusy by model.profileBusy.collectAsStateWithLifecycle()
+    val update by model.updateResult.collectAsStateWithLifecycle()
+    val checking by model.checkingUpdate.collectAsStateWithLifecycle()
     val importDocument = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) model.importProfile(uri)
     }
@@ -69,11 +84,32 @@ internal fun LunarSettings(
                 MotionMode.Off to R.string.motion_off,
             )) {
                 FilterChip(
-                    selected = motion == mode, enabled = motion != null,
-                    onClick = { onMotion(mode) }, label = { Text(stringResource(label)) },
+                    selected = options?.motion == mode, enabled = options != null,
+                    onClick = { model.preferences.setMotion(mode) }, label = { Text(stringResource(label)) },
                 )
             }
         }
+        for ((toggle, label) in listOf(
+            LunarToggle.Wave to R.string.settings_wave,
+            LunarToggle.Stardust to R.string.settings_stardust,
+            LunarToggle.CatReaction to R.string.settings_cat_reaction,
+            LunarToggle.Queue to R.string.settings_queue,
+            LunarToggle.Position to R.string.settings_position,
+            LunarToggle.Autoplay to R.string.settings_autoplay,
+            LunarToggle.Section to R.string.settings_section,
+            LunarToggle.RecapAuto to R.string.recap_auto,
+        )) {
+            val enabled = options != null && (toggle !in listOf(LunarToggle.Position, LunarToggle.Autoplay) || options[LunarToggle.Queue])
+            val on = options?.get(toggle) == true
+            Row(
+                Modifier.fillMaxWidth().toggleable(value = on, enabled = enabled, role = Role.Switch) { model.preferences.set(toggle, it) },
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(stringResource(label), modifier = Modifier.weight(1f))
+                Switch(checked = on, enabled = enabled, onCheckedChange = null)
+            }
+        }
+        TextButton(onClick = ::clearCoverCache) { Text(stringResource(R.string.settings_clear_covers)) }
         TextButton(onClick = onLanguage) { Text(stringResource(R.string.language)) }
         TextButton(onClick = onRefresh) { Text(stringResource(R.string.refresh)) }
         TextButton(onClick = onPermissions) { Text(stringResource(R.string.app_permissions)) }
@@ -82,6 +118,25 @@ internal fun LunarSettings(
         }
         TextButton(onClick = { export.launch("music-local-profile.json") }, enabled = !profileBusy) {
             Text(stringResource(R.string.profile_export))
+        }
+        Text(stringResource(R.string.updates), style = MaterialTheme.typography.titleMedium)
+        TextButton(onClick = model::checkUpdates, enabled = !checking) {
+            Text(stringResource(if (checking) R.string.updates_checking else R.string.updates_check))
+        }
+        if (!checking) when (val status = update) {
+            is UpdateResult.Available -> {
+                LunarCat(gift = true, motion = options?.motion, react = options?.get(LunarToggle.CatReaction) == true)
+                Text(stringResource(R.string.updates_available, status.release.version))
+                TextButton(onClick = { openLink(status.release.url) }) {
+                    Text(stringResource(R.string.updates_release))
+                }
+            }
+            UpdateResult.Current -> Text(stringResource(R.string.updates_current))
+            UpdateResult.NoAndroidRelease -> Text(stringResource(R.string.updates_no_android))
+            UpdateResult.NetworkError -> Text(stringResource(R.string.updates_network))
+            UpdateResult.RateLimited -> Text(stringResource(R.string.updates_rate))
+            UpdateResult.InvalidResponse -> Text(stringResource(R.string.updates_invalid))
+            null -> Unit
         }
         Text(stringResource(R.string.about), style = MaterialTheme.typography.titleLarge)
         Text(stringResource(R.string.license), color = LunarFlow.muted)
@@ -92,15 +147,28 @@ internal fun LunarSettings(
         TextButton(onClick = {
             openLink("https://lunar-web-lovat.vercel.app/")
         }) { Text(stringResource(R.string.lunar_website)) }
-        LunarCat(Modifier.align(Alignment.CenterHorizontally))
+        LunarCat(Modifier.align(Alignment.CenterHorizontally), motion = options?.motion, react = options?.get(LunarToggle.CatReaction) == true)
     }
 }
 
 @Composable
-internal fun LunarCat(modifier: Modifier = Modifier) {
+internal fun LunarCat(
+    modifier: Modifier = Modifier,
+    gift: Boolean = false,
+    motion: MotionMode? = null,
+    react: Boolean = false,
+) {
+    var tilted by remember { mutableStateOf(false) }
+    val responds = react && motion == MotionMode.Full
+    val rotation by animateFloatAsState(
+        if (tilted && responds) 4f else 0f, tween(if (responds) 200 else 0), label = "Lunar Cat reaction",
+    )
+    val action = if (responds) Modifier.clickable(
+        onClickLabel = stringResource(R.string.cat_tap), onClick = { tilted = !tilted },
+    ) else Modifier
     Image(
-        painter = painterResource(R.drawable.lunar_cat),
+        painter = painterResource(if (gift) R.drawable.lunar_cat_gift else R.drawable.lunar_cat),
         contentDescription = null,
-        modifier = modifier.fillMaxWidth().height(132.dp),
+        modifier = modifier.fillMaxWidth().height(132.dp).then(action).graphicsLayer { rotationZ = rotation },
     )
 }

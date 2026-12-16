@@ -102,9 +102,12 @@ internal class PlaybackConnection(private val context: Context, private val scop
         }, { Handler(Looper.getMainLooper()).post(it) })
     }
 
-    fun play(queue: List<MediaItem>, index: Int) {
+    fun play(queue: List<MediaItem>, index: Int, shuffle: Boolean? = null) {
         val player = controller?.takeIf { mutableState.value.canSelectTrack } ?: return
         player.setMediaItems(queue, index, 0)
+        if (shuffle != null && player.isCommandAvailable(Player.COMMAND_SET_SHUFFLE_MODE)) {
+            player.shuffleModeEnabled = shuffle
+        }
         player.prepare()
         player.play()
     }

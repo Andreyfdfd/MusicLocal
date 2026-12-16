@@ -70,11 +70,13 @@ internal fun TrackRow(
                 Modifier.size(42.dp).clip(RoundedCornerShape(8.dp)), maxEdge = 128,
             ) { MusicTile(if (selected) Glyph.Play else Glyph.Note, selected) }
             val artist = track.artist ?: stringResource(R.string.unknown_artist)
-            val metadata = when {
+            val details = when {
                 unavailable -> stringResource(R.string.track_unavailable)
                 track.album == null -> artist
                 else -> stringResource(R.string.artist_album, artist, track.album)
             }
+            val metadata = if (track.durationMs == null || unavailable) details else
+                stringResource(R.string.artist_album, details, timeLabel(track.durationMs))
             val context = androidx.compose.ui.platform.LocalContext.current
             val date = androidx.compose.runtime.remember(track.listenedAtMs, context) {
                 track.listenedAtMs?.let {

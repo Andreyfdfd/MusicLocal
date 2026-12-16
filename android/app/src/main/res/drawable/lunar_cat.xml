@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Geometry and palette from the original Lunar Cat asset in Music Local 2.2.0. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="360dp" android:height="250dp"
+    android:width="180dp" android:height="125dp"
     android:viewportWidth="360" android:viewportHeight="250">
     <path android:pathData="M 292.0,119.0 A 112.0,112.0 0 1,1 68.0,119.0 A 112.0,112.0 0 1,1 292.0,119.0 Z" android:strokeColor="#d4b52c" android:strokeAlpha=".086" />
     <path android:pathData="M 283.0,119.0 A 103.0,103.0 0 1,1 77.0,119.0 A 103.0,103.0 0 1,1 283.0,119.0 Z" android:strokeColor="#d4b52c" android:strokeAlpha=".165" />

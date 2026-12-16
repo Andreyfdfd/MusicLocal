@@ -166,10 +166,15 @@ class MobileLibraryTest {
     }
 
     @Test
-    fun probesQueriesAndAnUnchangedRefreshWith7608SyntheticTracks() = withDatabase { db ->
+    fun benchmarks7608SyntheticTracks() = benchmarkCatalog(7_608)
+
+    @Test
+    fun benchmarks15000SyntheticTracks() = benchmarkCatalog(15_000)
+
+    private fun benchmarkCatalog(count: Int) = withDatabase { db ->
         val genres = listOf("Power Metal", "Folk Metal", "Jazz", "Punk Rock", "Classical", "OST",
             "Hip-Hop", "Indie Rock", "Pop", "Synthpop", "Фолк", "Транс", "Ambient", "Рок", "House", "Unknown")
-        val songs = List(7_608) { index ->
+        val songs = List(count) { index ->
             song(
                 index, "Трек ${index.toString().padStart(4, '0')}", artist = "Исполнитель ${index % 127}",
                 album = "Альбом ${index % 507}", genre = genres[index % genres.size], number = index % 20 + 1,
@@ -177,16 +182,16 @@ class MobileLibraryTest {
         }
         val index = db.tracks()
         val browse = db.browse()
-        val initial = elapsedMs { assertEquals(7_608, index.reconcile(songs, setOf(volume)).added) }
+        val initial = elapsedMs { assertEquals(count, index.reconcile(songs, setOf(volume)).added) }
         val repeat = elapsedMs {
             assertEquals(IndexChanges(0, 0, 0, 0), index.reconcile(songs, setOf(volume)))
         }
-        val listing = elapsedMs { assertEquals(7_608, browse.allTracks("Title").first().size) }
+        val listing = elapsedMs { assertEquals(count, browse.allTracks("Title").first().size) }
         val grouped = elapsedMs { assertEquals(507, browse.albums().first().size) }
         val search = elapsedMs {
             assertEquals(100, browse.searchTracks(searchPattern("трек 07"), "Title").first().size)
         }
-        Log.i("MusicLocalBench", "7608 tracks, 507 albums, 127 artists, 16 genres: insert=$initial ms, " +
+        Log.i("MusicLocalBench", "$count tracks, 507 albums, 127 artists, 16 genres: insert=$initial ms, " +
             "unchanged reconcile=$repeat ms, list=$listing ms, albums=$grouped ms, search=$search ms")
         val rules = context.assets.open("genre_mapping.json").bufferedReader().use { GenreRules.parse(it.readText()) }
         val sources = index.mixTracks().first()
@@ -197,10 +202,10 @@ class MobileLibraryTest {
             val cycleStart = SystemClock.elapsedRealtimeNanos()
             val items = catalog.cycle(ALL_MUSIC).map { it.mediaItem(ALL_MUSIC) }
             val cycleMs = (SystemClock.elapsedRealtimeNanos() - cycleStart) / 1_000_000.0
-            assertEquals(7_608, items.size)
-            assertEquals(7_608, catalog.options.first().count)
+            assertEquals(count, items.size)
+            assertEquals(count, catalog.options.first().count)
             assertTrue(catalog.options.first { it.id == "metal" }.count > 0)
-            Log.i("MusicLocalBench", "Lunar Mix 7608 tracks: grouping=$groupingMs ms, cycle and items=$cycleMs ms")
+            Log.i("MusicLocalBench", "Lunar Mix $count tracks: grouping=$groupingMs ms, cycle and items=$cycleMs ms")
         }
     }
 

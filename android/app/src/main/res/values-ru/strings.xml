@@ -192,4 +192,26 @@
     <string name="portrait_argonov_body">Интересно, будут ли котики мурчать в цифровом будущем? Надеюсь, что да.</string>
     <string name="portrait_soundtracks_title">У каждого кота свой саундтрек</string>
     <string name="portrait_soundtracks_body">Даже поход к холодильнику бывает эпичным.</string>
+    <string name="updates">Обновления</string>
+    <string name="updates_check">Проверить обновления</string>
+    <string name="updates_checking">Проверяем GitHub…</string>
+    <string name="updates_available">Доступна версия %s</string>
+    <string name="updates_release">Открыть официальный релиз</string>
+    <string name="updates_current">Установлена актуальная версия</string>
+    <string name="updates_no_android">В списке GitHub пока нет подходящего выпуска Android.</string>
+    <string name="updates_network">Не удалось подключиться к GitHub.</string>
+    <string name="updates_rate">Достигнут лимит запросов GitHub. Попробуйте позже.</string>
+    <string name="updates_invalid">Не удалось прочитать список релизов.</string>
+    <string name="settings_wave">Процедурная волна</string>
+    <string name="settings_stardust">Звёздная пыль</string>
+    <string name="settings_cat_reaction">Реакция Lunar Cat</string>
+    <string name="settings_queue">Восстанавливать очередь</string>
+    <string name="settings_position">Восстанавливать позицию</string>
+    <string name="settings_autoplay">Продолжать воспроизведение при запуске</string>
+    <string name="settings_section">Восстанавливать последний раздел</string>
+    <string name="settings_clear_covers">Очистить кэш обложек</string>
+    <string name="cat_tap">Позвать Lunar Cat</string>
+    <string name="recent_albums">Недавно добавленные альбомы</string>
+    <string name="recent_searches">Недавние запросы</string>
+    <string name="search_history_clear">Очистить историю поиска</string>
 </resources>

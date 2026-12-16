@@ -190,4 +190,26 @@
     <string name="portrait_vasily_k_body">I have no answers to some questions. I do have a tail and a good playlist.</string>
     <string name="portrait_argonov_title">Beyond the Horizon</string>
     <string name="portrait_argonov_body">Some music makes you dream about the future.</string>
+    <string name="updates">Updates</string>
+    <string name="updates_check">Check for updates</string>
+    <string name="updates_checking">Checking GitHub…</string>
+    <string name="updates_available">Version %s is available</string>
+    <string name="updates_release">Open the official release</string>
+    <string name="updates_current">You have the latest version</string>
+    <string name="updates_no_android">No eligible Android release in the GitHub listing.</string>
+    <string name="updates_network">Could not connect to GitHub.</string>
+    <string name="updates_rate">GitHub rate limit reached. Try again later.</string>
+    <string name="updates_invalid">Could not read the release listing.</string>
+    <string name="settings_wave">Procedural wave</string>
+    <string name="settings_stardust">Stardust</string>
+    <string name="settings_cat_reaction">Lunar Cat reaction</string>
+    <string name="settings_queue">Restore queue</string>
+    <string name="settings_position">Restore playback position</string>
+    <string name="settings_autoplay">Resume playing at startup</string>
+    <string name="settings_section">Restore last section</string>
+    <string name="settings_clear_covers">Clear cover cache</string>
+    <string name="cat_tap">Call Lunar Cat</string>
+    <string name="recent_albums">Recently added albums</string>
+    <string name="recent_searches">Recent searches</string>
+    <string name="search_history_clear">Clear search history</string>
 </resources>
