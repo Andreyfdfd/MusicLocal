@@ -4,21 +4,20 @@ import android.content.ActivityNotFoundException
 import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Image
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
@@ -28,14 +27,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
@@ -61,6 +57,8 @@ internal fun LunarSettings(
     onLanguage: () -> Unit,
 ) {
     val context = LocalContext.current
+    var folderDialog by rememberSaveable { mutableStateOf<String?>(null) }
+    val folders by model.scanFolders.collectAsStateWithLifecycle()
     var showLicenses by rememberSaveable { mutableStateOf(false) }
     val profileBusy by model.profileBusy.collectAsStateWithLifecycle()
     val update by model.updateResult.collectAsStateWithLifecycle()
@@ -109,7 +107,7 @@ internal fun LunarSettings(
             val enabled = options != null && (toggle !in listOf(LunarToggle.Position, LunarToggle.Autoplay) || options[LunarToggle.Queue])
             val on = options?.get(toggle) == true
             Row(
-                Modifier.fillMaxWidth().toggleable(value = on, enabled = enabled, role = Role.Switch) { model.preferences.set(toggle, it) },
+                Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(value = on, enabled = enabled, role = Role.Switch) { model.preferences.set(toggle, it) },
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(stringResource(label), modifier = Modifier.weight(1f))
@@ -118,6 +116,36 @@ internal fun LunarSettings(
         }
         TextButton(onClick = ::clearCoverCache) { Text(stringResource(R.string.settings_clear_covers)) }
         TextButton(onClick = onLanguage) { Text(stringResource(R.string.language)) }
+        Text(stringResource(R.string.scan_settings), style = MaterialTheme.typography.titleMedium)
+        options?.scanRules?.let { rules ->
+            Row(
+                Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(rules.smart, role = Role.Switch) {
+                    model.setScanRules(rules.copy(smart = it))
+                },
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(stringResource(R.string.scan_smart), Modifier.weight(1f))
+                Switch(rules.smart, onCheckedChange = null)
+            }
+            Text(stringResource(if (rules.smart) R.string.scan_smart_hint else R.string.scan_full_hint))
+            TextButton(onClick = { folderDialog = "music" }, enabled = rules.smart) {
+                Text(stringResource(R.string.scan_music_folders, rules.musicFolders.size))
+            }
+            TextButton(onClick = { folderDialog = "excluded" }) {
+                Text(stringResource(R.string.scan_excluded_folders, rules.excludedFolders.size))
+            }
+            folderDialog?.let { choice ->
+                val music = choice == "music"
+                FolderPicker(
+                    if (music) R.string.scan_choose_music else R.string.scan_choose_excluded,
+                    folders, if (music) rules.musicFolders else rules.excludedFolders,
+                    onDismiss = { folderDialog = null },
+                ) { selected ->
+                    model.setScanRules(if (music) rules.copy(musicFolders = selected) else rules.copy(excludedFolders = selected))
+                    folderDialog = null
+                }
+            }
+        }
         TextButton(onClick = onRefresh) { Text(stringResource(R.string.refresh)) }
         TextButton(onClick = onPermissions) { Text(stringResource(R.string.app_permissions)) }
         TextButton(onClick = { importDocument.launch(arrayOf("application/json", "text/plain", "application/octet-stream")) }, enabled = !profileBusy) {
@@ -132,8 +160,12 @@ internal fun LunarSettings(
         }
         if (!checking) when (val status = update) {
             is UpdateResult.Available -> {
-                LunarCat(gift = true, motion = options?.motion, react = options?.get(LunarToggle.CatReaction) == true)
+                LunarCat(variant = CatVariant.Gift, motion = options?.motion, react = options?.get(LunarToggle.CatReaction) == true)
                 Text(stringResource(R.string.updates_available, status.release.version))
+                status.release.apkUrl?.let { url ->
+                    TextButton(onClick = { openLink(url) }) { Text(stringResource(R.string.updates_download_apk)) }
+                    Text("SHA-256 ${status.release.sha256}", style = MaterialTheme.typography.bodySmall)
+                }
                 TextButton(onClick = { openLink(status.release.url) }) {
                     Text(stringResource(R.string.updates_release))
                 }
@@ -155,7 +187,7 @@ internal fun LunarSettings(
         TextButton(onClick = {
             openLink("https://lunar-web-lovat.vercel.app/")
         }) { Text(stringResource(R.string.lunar_website)) }
-        LunarCat(Modifier.align(Alignment.CenterHorizontally), motion = options?.motion, react = options?.get(LunarToggle.CatReaction) == true)
+        LunarCat(Modifier.align(Alignment.CenterHorizontally), variant = CatVariant.About, motion = options?.motion, react = options?.get(LunarToggle.CatReaction) == true)
     }
     if (showLicenses) LicensesDialog { showLicenses = false }
 }
@@ -187,23 +219,35 @@ private fun LicensesDialog(onClose: () -> Unit) {
 }
 
 @Composable
-internal fun LunarCat(
-    modifier: Modifier = Modifier,
-    gift: Boolean = false,
-    motion: MotionMode? = null,
-    react: Boolean = false,
+private fun FolderPicker(
+    title: Int, folders: Set<String>, current: Set<String>,
+    onDismiss: () -> Unit, onSave: (Set<String>) -> Unit,
 ) {
-    var tilted by remember { mutableStateOf(false) }
-    val responds = react && motion == MotionMode.Full
-    val rotation by animateFloatAsState(
-        if (tilted && responds) 4f else 0f, tween(if (responds) 200 else 0), label = "Lunar Cat reaction",
-    )
-    val action = if (responds) Modifier.clickable(
-        onClickLabel = stringResource(R.string.cat_tap), onClick = { tilted = !tilted },
-    ) else Modifier
-    Image(
-        painter = painterResource(if (gift) R.drawable.lunar_cat_gift else R.drawable.lunar_cat),
-        contentDescription = null,
-        modifier = modifier.fillMaxWidth().height(132.dp).then(action).graphicsLayer { rotationZ = rotation },
+    var selected by rememberSaveable { mutableStateOf<List<String>>(ArrayList(current)) }
+    val choices = (folders + current).sorted()
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(title)) },
+        text = {
+            if (choices.isEmpty()) Text(stringResource(R.string.scan_no_folders))
+            else LazyColumn(Modifier.heightIn(max = 360.dp)) {
+                items(choices, key = { it }) { folder ->
+                    val checked = folder in selected
+                    Row(
+                        Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(checked, role = Role.Checkbox) {
+                            selected = ArrayList(if (it) selected + folder else selected - folder)
+                        },
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Checkbox(checked, onCheckedChange = null)
+                        val path = folder.substringAfter(':').ifEmpty { "/" }
+                        val volume = folder.substringBefore(':')
+                        Text(if (volume.isEmpty()) path else "$path · $volume")
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = { onSave(selected.toSet()) }) { Text(stringResource(R.string.scan_apply)) } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.back)) } },
     )
 }

@@ -214,4 +214,16 @@
     <string name="search_history_clear">Clear search history</string>
     <string name="licenses">License notices</string>
     <string name="licenses_unavailable">License notices could not be opened.</string>
+    <string name="scan_settings">Library scanning</string>
+    <string name="scan_smart">Smart scanning</string>
+    <string name="scan_smart_hint">Skips recordings, voice messages and system sounds. With no music folders selected, checks all visible folders.</string>
+    <string name="scan_full_hint">Full scan includes all audio visible to Android, except excluded folders.</string>
+    <string name="scan_music_folders">Music folders (%1$d)</string>
+    <string name="scan_excluded_folders">Excluded folders (%1$d)</string>
+    <string name="scan_choose_music">Choose music folders</string>
+    <string name="scan_choose_excluded">Choose excluded folders</string>
+    <string name="scan_no_folders">No audio folders found. Allow audio access and rescan the library.</string>
+    <string name="scan_apply">Apply</string>
+    <string name="recap_skip_animation">Skip animation</string>
+    <string name="updates_download_apk">Download APK in browser</string>
 </resources>

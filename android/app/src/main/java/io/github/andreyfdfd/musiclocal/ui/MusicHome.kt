@@ -62,6 +62,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.andreyfdfd.musiclocal.R
+import io.github.andreyfdfd.musiclocal.LunarOptions
 import io.github.andreyfdfd.musiclocal.LunarToggle
 import io.github.andreyfdfd.musiclocal.MotionMode
 import io.github.andreyfdfd.musiclocal.library.GroupKind
@@ -183,6 +184,7 @@ internal fun MusicHome(
         snackbarHost = { SnackbarHost(snackbar) },
     ) { insets ->
         BoxWithConstraints(Modifier.fillMaxSize().padding(insets).consumeWindowInsets(insets)) {
+            LunarBackground(if (recapOpen) options?.copy(motion = MotionMode.Off) else options, Modifier.matchParentSize())
             val wide = maxWidth >= 700.dp && maxHeight >= 490.dp
             if (destination == Destination.Settings) {
                 LunarSettings(model, options, model::refresh, onSettings, onLanguage)
@@ -284,7 +286,7 @@ internal fun MusicHome(
                                     }
                                 } else if (blankSearch && !denied && status == LibraryStatus.Ready && !result.failed) {
                                     item(key = "search-prompt") {
-                                        LunarCat(motion = motion, react = options?.get(LunarToggle.CatReaction) == true)
+                                        LunarCat(variant = CatVariant.Search, motion = motion, react = options?.get(LunarToggle.CatReaction) == true)
                                         LibraryMessage(R.string.search_prompt)
                                         if (!options?.recentQueries.isNullOrEmpty()) {
                                             GroupHeading(R.string.recent_searches)
@@ -304,7 +306,7 @@ internal fun MusicHome(
                                     }
                                 } else if (browsing && visible?.isEmpty == true && !result.failed && status != LibraryStatus.Error) {
                                     item(key = "empty", contentType = "message") {
-                                        LibraryEmpty(request, visible, model)
+                                        LibraryEmpty(request, visible, model, options)
                                     }
                                 }
                                 if (browsing && !blankSearch && visible != null) {
@@ -500,15 +502,23 @@ private fun GroupHeading(label: Int) {
 }
 
 @Composable
-private fun LibraryEmpty(request: LibraryRequest, content: LibraryContent, model: LibraryViewModel) {
+private fun LibraryEmpty(request: LibraryRequest, content: LibraryContent, model: LibraryViewModel, options: LunarOptions?) {
     val section = request.page as? LibraryPage.Section
+    val cat = when {
+        request.searching -> CatVariant.Search
+        section?.section == LibrarySection.Playlists -> CatVariant.Music
+        section?.section == LibrarySection.Albums -> CatVariant.Album
+        section?.section == LibrarySection.Favorites -> CatVariant.Heart
+        section?.section == LibrarySection.History -> CatVariant.History
+        else -> null
+    }
+    cat?.let { LunarCat(variant = it, motion = options?.motion, react = options?.get(LunarToggle.CatReaction) == true) }
     when {
         request.searching -> LibraryMessage(R.string.search_empty, R.string.search_empty_body)
         section?.section == LibrarySection.Playlists -> LibraryMessage(R.string.playlists_empty, R.string.playlists_empty_body) {
             TextButton(onClick = { model.showDialog(PlaylistDialog.Edit()) }) { Text(stringResource(R.string.create_playlist)) }
         }
         section?.section == LibrarySection.Favorites -> {
-            LunarCat()
             LibraryMessage(R.string.favorites_empty, R.string.favorites_empty_body)
         }
         section?.section == LibrarySection.History -> LibraryMessage(R.string.history_empty)

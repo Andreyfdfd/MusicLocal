@@ -80,6 +80,7 @@ internal fun PlayerDock(
     val playback = model.playback
     val state by playback.state.collectAsStateWithLifecycle()
     var expanded by rememberSaveable { mutableStateOf(false) }
+    var dockQueue by rememberSaveable { mutableStateOf(false) }
     Surface(color = LunarFlow.surface) {
         Column(Modifier.fillMaxWidth()) {
             HorizontalDivider(color = LunarFlow.border)
@@ -110,10 +111,10 @@ internal fun PlayerDock(
                         Column(Modifier.weight(1f)) {
                             PlayerTitles(state)
                         }
-                        LunarGlyph(Glyph.Expand, LunarFlow.muted)
                     }
                     PlayButton(state, playback::toggle)
                     GlyphButton(Glyph.Next, stringResource(R.string.next), playback::next, enabled = state.hasNext)
+                    GlyphButton(Glyph.Playlist, stringResource(R.string.queue), { dockQueue = true }, enabled = state.queueSize > 0)
                 }
             } else {
                 val label = if (state.connectionFailed) R.string.connection_error else R.string.no_selection
@@ -124,6 +125,7 @@ internal fun PlayerDock(
             }
         }
     }
+    if (dockQueue && state.queueSize > 0) QueueDialog(state, playback) { dockQueue = false }
     if (expanded && state.currentUri != null) {
         val track by model.playingTrack.collectAsStateWithLifecycle()
         ListeningScreen(

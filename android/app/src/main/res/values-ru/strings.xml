@@ -216,4 +216,16 @@
     <string name="search_history_clear">Очистить историю поиска</string>
     <string name="licenses">Лицензии</string>
     <string name="licenses_unavailable">Не удалось открыть тексты лицензий.</string>
+    <string name="scan_settings">Сканирование библиотеки</string>
+    <string name="scan_smart">Умное сканирование</string>
+    <string name="scan_smart_hint">Пропускает записи, голосовые сообщения и системные звуки. Если музыкальные папки не выбраны, проверяет все доступные папки.</string>
+    <string name="scan_full_hint">Полное сканирование включает все доступные Android аудиофайлы, кроме исключённых папок.</string>
+    <string name="scan_music_folders">Музыкальные папки (%1$d)</string>
+    <string name="scan_excluded_folders">Исключённые папки (%1$d)</string>
+    <string name="scan_choose_music">Выбрать музыкальные папки</string>
+    <string name="scan_choose_excluded">Выбрать исключённые папки</string>
+    <string name="scan_no_folders">Аудиопапки не найдены. Разрешите доступ к аудио и повторите сканирование.</string>
+    <string name="scan_apply">Применить</string>
+    <string name="recap_skip_animation">Пропустить анимацию</string>
+    <string name="updates_download_apk">Скачать APK в браузере</string>
 </resources>
