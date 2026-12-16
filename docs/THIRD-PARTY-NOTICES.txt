@@ -30,3 +30,15 @@ https://github.com/dotnet/winforms
 This notice accompanies an installation candidate. Before external binary
 distribution, the project owner must settle the Music Local license and
 provide the corresponding sources and notices required by the selected terms.
+
+
+Android 1.3.0
+-------------
+The MIT text for original Music Local code is in the repository LICENSE.
+The Android APK includes local notices and Apache License 2.0 in
+android/app/src/main/assets/licenses. The license dialog works offline.
+Runtime components include AndroidX and Media3, Kotlin and kotlinx,
+Guava and FailureAccess, and JSpecify. Dependency versions are pinned or
+resolved by the Android build. Compose UI test dependencies are used for
+the test APK. The Windows Qt/VLC runtime and installer media are not
+included in the Android APK.
