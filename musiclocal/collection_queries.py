@@ -204,6 +204,20 @@ def timeline(connect, period="all"):
             params
         ).fetchall()
 
+    # LUNAR_HISTORY_DEDUP_11
+    import ntpath
+    def identity(key, audio):
+        return ntpath.normcase(ntpath.normpath(audio)) if audio else str(key or '')
+
+    session_count = len(rows)
+    grouped = {}
+    for row in rows:
+        ident = identity(row[0], row[6])
+        if ident not in grouped:
+            grouped[ident] = list(row)
+        else:
+            grouped[ident][5] += row[5]
+    rows = list(grouped.values())
     entries = []
     previous_day = None
     total = 0
@@ -236,7 +250,7 @@ def timeline(connect, period="all"):
         ))
 
     caption = (
-        f"{len(rows):,} прослушиваний"
+        f"{session_count:,} прослушиваний"
         f"  ·  {format_ms(total)}"
     ).replace(",", " ")
 

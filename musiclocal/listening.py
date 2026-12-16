@@ -97,11 +97,26 @@ def fetch_listening_view(connect, mode: str, limit: int = 500) -> list[dict]:
         if mode == "История":
             # One row per track, not per listening session.
             rows = conn.execute(
-                """SELECT MAX(track_name), MAX(artist), MAX(album), track_key,
+                """WITH normalized AS (
+                       SELECT s.*,
+                              COALESCE(NULLIF((SELECT t.media_id FROM tracks t
+                                  WHERE t.file_path = s.file_path COLLATE NOCASE
+                                  AND t.media_id IS NOT NULL AND t.media_id <> ''
+                                  AND (s.track_key = s.file_path COLLATE NOCASE
+                                       OR s.track_key IS NULL OR s.track_key = '')
+                                  LIMIT 1), ''),
+                                  CASE WHEN s.track_key = s.file_path COLLATE NOCASE
+                                       THEN lower(replace(s.file_path, char(92), '/'))
+                                       ELSE NULLIF(s.track_key, '') END,
+                                  NULLIF(lower(replace(s.file_path, char(92), '/')), ''),
+                                  'session:' || s.id) AS canonical_key
+                       FROM listening_sessions s
+                   )
+                   SELECT MAX(track_name), MAX(artist), MAX(album), canonical_key,
                           COUNT(*) AS sessions, SUM(listened_ms) AS total_ms,
                           MAX(started_at), MAX(completed)
-                   FROM listening_sessions
-                   GROUP BY track_key
+                   FROM normalized
+                   GROUP BY canonical_key
                    ORDER BY MAX(started_at) DESC, SUM(listened_ms) DESC LIMIT ?""",
                 (int(limit),),
             ).fetchall()
