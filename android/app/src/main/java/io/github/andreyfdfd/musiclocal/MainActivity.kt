@@ -1,6 +1,7 @@
 package io.github.andreyfdfd.musiclocal
 
 import android.content.Intent
+import android.content.ActivityNotFoundException
 import android.os.Build
 import android.net.Uri
 import android.os.Bundle
@@ -55,7 +56,11 @@ class MainActivity : ComponentActivity() {
         } else {
             Intent(Settings.ACTION_LOCALE_SETTINGS)
         }
-        if (intent.resolveActivity(packageManager) != null) startActivity(intent)
+        try {
+            startActivity(intent)
+        } catch (_: ActivityNotFoundException) {
+            startActivity(Intent(Settings.ACTION_LOCALE_SETTINGS))
+        }
     }
 
     private fun openSettings() {

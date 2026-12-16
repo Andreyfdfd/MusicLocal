@@ -1,6 +1,7 @@
 package io.github.andreyfdfd.musiclocal
 
 import android.content.Context
+import androidx.core.content.edit
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -24,6 +25,6 @@ internal class LunarPreferences(context: Context, scope: CoroutineScope) {
     fun setMotion(mode: MotionMode) {
         if (mutableMotion.value == null) return
         mutableMotion.value = mode
-        storage.edit().putString("motion", mode.name).apply()
+        storage.edit { putString("motion", mode.name) }
     }
 }

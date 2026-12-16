@@ -1,7 +1,14 @@
 package io.github.andreyfdfd.musiclocal.ui
 
+import android.content.ActivityNotFoundException
 import android.content.Intent
-import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.net.toUri
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.runtime.getValue
+import io.github.andreyfdfd.musiclocal.BuildConfig
+import io.github.andreyfdfd.musiclocal.library.LibraryViewModel
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -27,6 +34,7 @@ import io.github.andreyfdfd.musiclocal.R
 
 @Composable
 internal fun LunarSettings(
+    model: LibraryViewModel,
     motion: MotionMode?,
     onMotion: (MotionMode) -> Unit,
     onRefresh: () -> Unit,
@@ -34,6 +42,20 @@ internal fun LunarSettings(
     onLanguage: () -> Unit,
 ) {
     val context = LocalContext.current
+    val profileBusy by model.profileBusy.collectAsStateWithLifecycle()
+    val importDocument = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) model.importProfile(uri)
+    }
+    val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        if (uri != null) model.exportProfile(uri)
+    }
+    fun openLink(url: String) {
+        try {
+            context.startActivity(Intent(Intent.ACTION_VIEW, url.toUri()))
+        } catch (_: ActivityNotFoundException) {
+            android.widget.Toast.makeText(context, R.string.no_browser, android.widget.Toast.LENGTH_SHORT).show()
+        }
+    }
     Column(
         Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -55,14 +77,20 @@ internal fun LunarSettings(
         TextButton(onClick = onLanguage) { Text(stringResource(R.string.language)) }
         TextButton(onClick = onRefresh) { Text(stringResource(R.string.refresh)) }
         TextButton(onClick = onPermissions) { Text(stringResource(R.string.app_permissions)) }
+        TextButton(onClick = { importDocument.launch(arrayOf("application/json", "text/plain", "application/octet-stream")) }, enabled = !profileBusy) {
+            Text(stringResource(R.string.profile_import))
+        }
+        TextButton(onClick = { export.launch("music-local-profile.json") }, enabled = !profileBusy) {
+            Text(stringResource(R.string.profile_export))
+        }
         Text(stringResource(R.string.about), style = MaterialTheme.typography.titleLarge)
         Text(stringResource(R.string.license), color = LunarFlow.muted)
-        Text("Andreyfdfd · Music Local")
+        Text("Andreyfdfd · Music Local ${BuildConfig.VERSION_NAME}")
         TextButton(onClick = {
-            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/Andreyfdfd/MusicLocal")))
+            openLink("https://github.com/Andreyfdfd/MusicLocal")
         }) { Text(stringResource(R.string.open_source)) }
         TextButton(onClick = {
-            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://lunar-web-lovat.vercel.app/")))
+            openLink("https://lunar-web-lovat.vercel.app/")
         }) { Text(stringResource(R.string.lunar_website)) }
         LunarCat(Modifier.align(Alignment.CenterHorizontally))
     }

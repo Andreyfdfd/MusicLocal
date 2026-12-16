@@ -80,7 +80,7 @@ class PlaybackService : MediaSessionService() {
             if (changingQueue) return
             if (events.containsAny(Player.EVENT_IS_PLAYING_CHANGED, Player.EVENT_MEDIA_ITEM_TRANSITION)) {
                 if (events.contains(Player.EVENT_MEDIA_ITEM_TRANSITION) || !player.isPlaying) {
-                    saveListeningCheckpoint()
+                    saveListeningCheckpoint(finished = true)
                     activeListen = null
                 }
                 beginListening()
@@ -162,7 +162,7 @@ class PlaybackService : MediaSessionService() {
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession = session
 
     override fun onDestroy() {
-        saveListeningCheckpoint()
+        saveListeningCheckpoint(finished = true)
         readPlaylist()
         checkpoint()
         scope.cancel()
@@ -335,17 +335,22 @@ class PlaybackService : MediaSessionService() {
         val track = item.queueTrack()
         activeListen = ActiveListen(
             ListeningSession(
-                UUID.randomUUID().toString(), track.contentUri, track.portableMediaId,
-                track.title, track.artist, System.currentTimeMillis(), 0,
+                UUID.randomUUID().toString().replace("-", ""), track.contentUri, track.portableMediaId,
+                track.title, track.artist, System.currentTimeMillis(), 0, album = track.album,
             ),
             SystemClock.elapsedRealtime(),
         )
     }
 
-    private fun saveListeningCheckpoint() {
+    private fun saveListeningCheckpoint(finished: Boolean = false) {
         val active = activeListen ?: return
         val elapsed = SystemClock.elapsedRealtime() - active.startedElapsed
-        if (elapsed > 0) app.saveListeningSession(active.session.copy(listenedMs = elapsed))
+        if (elapsed > 0) {
+            app.saveListeningSession(active.session.copy(
+                listenedMs = elapsed,
+                endedAtMs = (active.session.startedAtMs + elapsed).takeIf { finished },
+            ))
+        }
     }
 
     private fun updatePositionCheckpoint() {

@@ -92,6 +92,7 @@ internal fun MusicHome(
     var destination by rememberSaveable { mutableStateOf(Destination.Home) }
     var collectionSection by rememberSaveable { mutableStateOf(LibrarySection.Tracks) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
+    var recapOpen by rememberSaveable { mutableStateOf(false) }
     val screenState = rememberSaveableStateHolder()
     val focus = LocalFocusManager.current
     fun navigate(target: Destination) {
@@ -162,7 +163,7 @@ internal fun MusicHome(
         BoxWithConstraints(Modifier.fillMaxSize().padding(insets).consumeWindowInsets(insets)) {
             val wide = maxWidth >= 700.dp && maxHeight >= 490.dp
             if (destination == Destination.Settings) {
-                LunarSettings(motion, model.preferences::setMotion, model::refresh, onSettings, onLanguage)
+                LunarSettings(model, motion, model.preferences::setMotion, model::refresh, onSettings, onLanguage)
                 return@BoxWithConstraints
             }
             Row(Modifier.fillMaxSize()) {
@@ -192,8 +193,11 @@ internal fun MusicHome(
                                 if (destination == Destination.Home) {
                                     item(key = "lunar-mix", contentType = "hero") {
                                         LunarMixCard(model, enabled = !denied, motion = motion)
-                                        TextButton(onClick = { navigate(Destination.Collection) }) {
-                                            Text(stringResource(R.string.browse_collection))
+                                        FlowRow {
+                                            TextButton(onClick = { navigate(Destination.Collection) }) {
+                                                Text(stringResource(R.string.browse_collection))
+                                            }
+                                            TextButton(onClick = { recapOpen = true }) { Text(stringResource(R.string.recap)) }
                                         }
                                     }
                                 }
@@ -253,6 +257,7 @@ internal fun MusicHome(
         }
     }
     PlaylistDialogs(model)
+    if (recapOpen) LunarRecap(model, motion) { recapOpen = false }
 }
 
 @Composable

@@ -18,17 +18,19 @@ android {
         applicationId = "io.github.andreyfdfd.musiclocal"
         minSdk = 26
         targetSdk = 37
-        versionCode = 3
-        versionName = "1.2"
+        versionCode = 4
+        versionName = "1.3.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 
     sourceSets.getByName("androidTest").assets.directories.add("src/test/resources")
     sourceSets.getByName("main").assets.directories.add("../../shared/lunar_mix")
+    sourceSets.getByName("main").assets.directories.add("../../shared/lunar_recap")
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -39,6 +41,7 @@ android {
 tasks.withType<Test>().configureEach {
     val shared = rootProject.file("../shared")
     inputs.files(shared.resolve("lunar_mix/genre_mapping.json"), shared.resolve("test-fixtures/lunar_mix_genres.json"))
+    inputs.dir(shared.resolve("lunar_recap"))
     systemProperty("lunar.shared", shared.absolutePath)
 }
 

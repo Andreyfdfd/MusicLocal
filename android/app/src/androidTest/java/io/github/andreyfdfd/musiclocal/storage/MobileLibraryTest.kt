@@ -12,6 +12,8 @@ import io.github.andreyfdfd.musiclocal.mix.ALL_MUSIC
 import io.github.andreyfdfd.musiclocal.mix.GenreRules
 import io.github.andreyfdfd.musiclocal.mix.MixCatalog
 import io.github.andreyfdfd.musiclocal.playback.mediaItem
+import io.github.andreyfdfd.musiclocal.profile.ProfileReader
+import io.github.andreyfdfd.musiclocal.profile.ProfileTransfer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -126,6 +128,25 @@ class MobileLibraryTest {
         val entry = history.recent(5).first().single()
         assertEquals(track.title, entry.title)
         assertNull(entry.contentUri)
+    }
+
+    @Test
+    fun mergesWindowsProfileWithoutDuplicatingOrReplacingLocalEdits() = withDatabase { db ->
+        val fixture = instrumentation.context.assets.open("windows-profile-v1.json")
+            .bufferedReader().use { ProfileReader.read(it.readText()) }
+        val transfer = ProfileTransfer(db, context.contentResolver)
+        transfer.merge(fixture, "Unavailable")
+        val playlist = fixture.playlists.single()
+        db.userLibrary().rename(playlist.id, "Local name", "local name")
+        val ids = playlist.tracks.map { it.mediaId }.reversed()
+        db.userLibrary().moveTrack(playlist.id, ids.first(), true)
+        transfer.merge(fixture, "Unavailable")
+
+        val exported = ProfileReader.read(ProfileReader.write(transfer.snapshot("Unknown artist", "Unknown album")))
+        assertEquals(fixture.favorites.sorted(), exported.favorites)
+        assertEquals("Local name", exported.playlists.single().name)
+        assertEquals(ids, exported.playlists.single().tracks.map { it.mediaId })
+        assertEquals(fixture.history, exported.history)
     }
 
     @Test

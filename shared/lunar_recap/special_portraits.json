@@ -1,0 +1,55 @@
+{
+  "schema_version": 1,
+  "portraits": [
+    {
+      "id": "letov",
+      "artist": "Егор Летов",
+      "title": "Невыносимая лёгкость бытия",
+      "message": "Мяу. Кажется, мы с тобой немного поняли этот мир. А может, и наоборот.",
+      "scene": "quiet_wave",
+      "introduced_in": "recap-2.0",
+      "min_share": 0.1,
+      "min_listened_ms": 1800000
+    },
+    {
+      "id": "orgiya",
+      "artist": "Оргия Праведников",
+      "title": "Между небом и землёй",
+      "message": "Иногда одной песни хватает, чтобы задуматься обо всём. Даже котику.",
+      "scene": "golden_rays",
+      "introduced_in": "recap-2.0",
+      "min_share": 0.1,
+      "min_listened_ms": 1800000
+    },
+    {
+      "id": "svidetelstvo",
+      "artist": "Свидетельство о смерти",
+      "title": "Всё ещё здесь",
+      "message": "Мир бывает странным местом. Хорошо, что в нём есть музыка и котики.",
+      "scene": "distant_stars",
+      "introduced_in": "recap-2.0",
+      "min_share": 0.1,
+      "min_listened_ms": 1800000
+    },
+    {
+      "id": "vasily_k",
+      "artist": "Василий К.",
+      "title": "Кое-что о жизни",
+      "message": "На некоторые вопросы у меня нет ответов. Зато есть хвост. И хороший плейлист.",
+      "scene": "thinking_cat",
+      "introduced_in": "recap-2.0",
+      "min_share": 0.1,
+      "min_listened_ms": 1800000
+    },
+    {
+      "id": "argonov",
+      "artist": "Виктор Аргонов",
+      "title": "Будущее уже где-то рядом",
+      "message": "Интересно, будут ли котики мурчать в цифровом будущем? Надеюсь, что да.",
+      "scene": "digital_orbit",
+      "introduced_in": "recap-2.0",
+      "min_share": 0.1,
+      "min_listened_ms": 1800000
+    }
+  ]
+}

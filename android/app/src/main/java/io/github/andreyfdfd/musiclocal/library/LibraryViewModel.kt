@@ -1,6 +1,7 @@
 package io.github.andreyfdfd.musiclocal.library
 
 import android.app.Application
+import android.net.Uri
 import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -66,6 +67,9 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
         .flatMapLatest { uri -> if (uri == null) flowOf(null) else library.playingTrack(uri) }
         .catch { error -> Log.w("MusicLocal", "Could not read the current track", error); emit(null) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+    private val profileTransfer = (application as MusicLocalApp).profileTransfer
+    private val mutableProfileBusy = MutableStateFlow(false)
+    val profileBusy = mutableProfileBusy.asStateFlow()
     val preferences = (application as MusicLocalApp).preferences
     val mixes = (application as MusicLocalApp).mixes
     val mixPlayback = playback.state.map {
@@ -111,6 +115,36 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
         mutableRequest.update {
             if (it.page !is LibraryPage.Section) it.copy(page = LibraryPage.Section(it.section))
             else it.copy(query = "")
+        }
+    }
+
+    suspend fun firstRecapYear() = library.firstRecapYear()
+    suspend fun recap(year: Int) = library.recap(year)
+
+    fun importProfile(uri: Uri) = transferProfile {
+        profileTransfer.import(uri, getApplication<Application>().getString(R.string.track_unavailable))
+    }
+
+    fun exportProfile(uri: Uri) = transferProfile {
+        val app = getApplication<Application>()
+        profileTransfer.export(uri, app.getString(R.string.unknown_artist), app.getString(R.string.unknown_album))
+    }
+
+    private fun transferProfile(action: suspend () -> Unit) {
+        if (mutableProfileBusy.value) return
+        mutableProfileBusy.value = true
+        viewModelScope.launch {
+            try {
+                action()
+                mutableMessages.emit(R.string.profile_done)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                Log.w("MusicLocal", "Could not transfer the profile", error)
+                mutableMessages.emit(R.string.profile_error)
+            } finally {
+                mutableProfileBusy.value = false
+            }
         }
     }
 

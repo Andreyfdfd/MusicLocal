@@ -14,6 +14,11 @@ import android.util.Log
 import androidx.core.net.toUri
 import io.github.andreyfdfd.musiclocal.mix.GenreRules
 import io.github.andreyfdfd.musiclocal.mix.MixCatalog
+import io.github.andreyfdfd.musiclocal.recap.PortraitRules
+import io.github.andreyfdfd.musiclocal.recap.calculateRecap
+import io.github.andreyfdfd.musiclocal.recap.recapBounds
+import java.time.Instant
+import java.time.ZoneId
 import io.github.andreyfdfd.musiclocal.storage.BrowseDao
 import io.github.andreyfdfd.musiclocal.storage.Favorite
 import io.github.andreyfdfd.musiclocal.storage.ListeningHistory
@@ -117,6 +122,21 @@ internal class AudioLibrary(
 
     val recent = history.recent(5)
     fun playingTrack(uri: String) = browse.playingTrack(uri)
+
+    private val portraits by lazy {
+        fun read(name: String) = context.assets.open(name).bufferedReader().use { it.readText() }
+        PortraitRules(read("special_portraits.json"), read("artist_aliases.json"), read("portrait_rules.json"))
+    }
+
+    suspend fun firstRecapYear(): Int? = history.oldestDate()?.let {
+        Instant.ofEpochMilli(it).atZone(ZoneId.systemDefault()).year
+    }
+
+    suspend fun recap(year: Int) = withContext(Dispatchers.IO) {
+        val zone = ZoneId.systemDefault()
+        val (start, end) = recapBounds(year, zone)
+        calculateRecap(history.year(start, end), history.earlier(start), zone, genreRules::classify, portraits)
+    }
 
     fun observe(request: LibraryRequest): Flow<LibraryContent> {
         val sort = request.sort.name

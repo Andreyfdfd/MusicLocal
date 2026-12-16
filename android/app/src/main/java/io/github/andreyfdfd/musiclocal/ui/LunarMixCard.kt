@@ -108,7 +108,7 @@ internal fun LunarMixCard(model: LibraryViewModel, enabled: Boolean, motion: Mot
                     selected = option.id == category,
                     onClick = { if (option.id != playback.category) model.playMix(option.id) },
                     enabled = canPlay && option.count > 0,
-                    label = { Text(mixLabel(option)) },
+                    label = { Text(mixGenreLabel(option.id, option.label)) },
                 )
             }
         }
@@ -117,8 +117,8 @@ internal fun LunarMixCard(model: LibraryViewModel, enabled: Boolean, motion: Mot
 
 
 @Composable
-private fun mixLabel(option: MixOption): String {
-    val label = when (option.id) {
+internal fun mixGenreLabel(id: String, fallback: String = id): String {
+    val label = when (id) {
         ALL_MUSIC -> R.string.mix_all
         "soundtracks" -> R.string.mix_soundtracks
         "punk" -> R.string.mix_punk
@@ -133,7 +133,7 @@ private fun mixLabel(option: MixOption): String {
         "other" -> R.string.mix_other
         else -> null
     }
-    return if (label == null) option.label else stringResource(label)
+    return if (label == null) fallback else stringResource(label)
 }
 
 @Composable

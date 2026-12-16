@@ -1,0 +1,121 @@
+{
+  "schema_version": 1,
+  "groups": {
+    "letov": {
+      "aliases": [
+        "Егор Летов",
+        "Летов Егор",
+        "Игорь Летов",
+        "Игорь Фёдорович Летов",
+        "Е. Летов",
+        "Егор Дохлый",
+        "Egor Letov",
+        "Yegor Letov",
+        "Jegor Letow",
+        "Igor Letov",
+        "Гражданская Оборона",
+        "ГрОб",
+        "Гр. Оборона",
+        "Гражданская Оборона и Егор Летов",
+        "Егор Летов и Гражданская Оборона",
+        "Егор Летов & Гражданская Оборона",
+        "Егор Летов / Гражданская Оборона",
+        "Егор Летов (Гражданская Оборона)",
+        "Гражданская Оборона (Егор Летов)",
+        "Grazhdanskaya Oborona",
+        "Grazhdanskaja Oborona",
+        "Grazhdanskaia Oborona",
+        "Grazhdanskaya Oborona (Egor Letov)",
+        "Егор и Опизденевшие",
+        "Егор и Опизденевшие (Егор Летов)",
+        "Egor i Opizdenevshie",
+        "Yegor i Opizdenevshie",
+        "Коммунизм",
+        "Kommunizm",
+        "Посев",
+        "Posev",
+        "Янка и Гражданская Оборона"
+      ],
+      "ambiguous_aliases": [
+        "ГО",
+        "Г.О.",
+        "Летов",
+        "Letov",
+        "Civil Defense",
+        "Civil Defence"
+      ]
+    },
+    "orgiya": {
+      "aliases": [
+        "Оргия Праведников",
+        "Оргия Праведников (Сергей Калугин)",
+        "Сергей Калугин и Оргия Праведников",
+        "Сергей Калугин & Оргия Праведников",
+        "Orgiya Pravednikov",
+        "Orgia Pravednikov",
+        "Orgija Pravednikov",
+        "Orgy of the Righteous"
+      ],
+      "ambiguous_aliases": [
+        "ОП",
+        "О.П."
+      ]
+    },
+    "svidetelstvo": {
+      "aliases": [
+        "Свидетельство о смерти",
+        "Свидетельство О Смерти",
+        "Svidetelstvo o smerti",
+        "Svidetel'stvo o smerti",
+        "Svidetel’stvo o smerti",
+        "Svidetelstvo O Smerti"
+      ],
+      "ambiguous_aliases": [
+        "СОС",
+        "С.О.С.",
+        "Death Certificate"
+      ]
+    },
+    "vasily_k": {
+      "aliases": [
+        "Василий К.",
+        "Василий К",
+        "Василий К. & Интеллигенты",
+        "Василий К. и Интеллигенты",
+        "Василий К и Интеллигенты",
+        "Василий К & Интеллигенты",
+        "Василий К. + Интеллигенты",
+        "Василий К. & The Kürtens",
+        "Василий К. & The Kurtens",
+        "Vassily K.",
+        "Vasily K.",
+        "Vasiliy K.",
+        "Vasili K.",
+        "Vassily K & Intelligenty",
+        "Vasily K and Intelligenty",
+        "Vassily K & The Kurtens",
+        "Vassily K & The Kürtens"
+      ],
+      "ambiguous_aliases": [
+        "Интеллигенты"
+      ]
+    },
+    "argonov": {
+      "aliases": [
+        "Виктор Аргонов",
+        "Victor Argonov",
+        "Viktor Argonov",
+        "Проект Виктора Аргонова",
+        "Виктор Аргонов Проект",
+        "Victor Argonov Project",
+        "Viktor Argonov Project",
+        "Complex Numbers",
+        "Комплексные числа"
+      ],
+      "ambiguous_aliases": [
+        "Аргонов",
+        "Argonov"
+      ]
+    }
+  }
+}

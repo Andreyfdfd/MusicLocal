@@ -51,6 +51,30 @@ internal abstract class UserLibraryDao {
     @Query("$PLAYLIST_SUMMARY WHERE replace(p.nameKey, 'ё', 'е') LIKE :pattern ESCAPE '\\' ORDER BY p.nameKey, p.id")
     abstract fun searchPlaylists(pattern: String): Flow<List<LibraryPlaylist>>
 
+    @Query("SELECT mediaId FROM favorites ORDER BY mediaId")
+    abstract suspend fun portableFavorites(): List<String>
+
+    @Query("SELECT * FROM playlists ORDER BY id")
+    abstract suspend fun portablePlaylists(): List<Playlist>
+
+    @Query("SELECT * FROM playlist_entries ORDER BY playlistId, position, mediaId")
+    abstract suspend fun portableEntries(): List<PlaylistEntry>
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    abstract suspend fun mergeFavorites(favorites: List<Favorite>)
+
+    @Transaction
+    open suspend fun mergePlaylist(playlist: Playlist, tracks: List<Favorite>) {
+        if (!exists(playlist.id)) insertPlaylist(playlist)
+        val start = nextPosition(playlist.id)
+        insertEntries(tracks.mapIndexed { index, track ->
+            PlaylistEntry(playlist.id, track.mediaId, track.title, track.artist, start + index)
+        })
+    }
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    protected abstract suspend fun insertEntries(entries: List<PlaylistEntry>)
+
     @Query("$PLAYLIST_SUMMARY WHERE p.id = :id")
     abstract fun playlist(id: String): Flow<LibraryPlaylist?>
 

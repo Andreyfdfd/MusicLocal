@@ -9,6 +9,8 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.longOrNull
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 
 internal data class PortableProfile(
     val favorites: List<String>,
@@ -44,6 +46,37 @@ internal object ProfileReader {
             playlists = root.array("playlists").map { it.record().playlist() },
             history = root.array("history").map { it.record().session() },
         )
+    }
+
+    fun write(profile: PortableProfile): String = buildJsonObject {
+        put("format", "music-local-profile")
+        put("version", 1)
+        put("favorites", JsonArray(profile.favorites.map(::JsonPrimitive)))
+        put("playlists", JsonArray(profile.playlists.map { playlist ->
+            buildJsonObject {
+                put("id", playlist.id)
+                put("name", playlist.name)
+                put("tracks", JsonArray(playlist.tracks.map { track -> buildJsonObject { trackFields(track) } }))
+            }
+        }))
+        put("history", JsonArray(profile.history.map { session ->
+            buildJsonObject {
+                put("id", session.id)
+                trackFields(session.track)
+                put("album_artist", session.albumArtist)
+                put("album", session.album)
+                put("started_at", session.startedAt)
+                put("ended_at", session.endedAt?.let { JsonPrimitive(it) } ?: JsonNull)
+                put("listened_ms", session.listenedMs)
+                put("completed", session.completed)
+            }
+        }))
+    }.toString()
+
+    private fun kotlinx.serialization.json.JsonObjectBuilder.trackFields(track: PortableTrack) {
+        put("media_id", track.mediaId)
+        put("title", track.title)
+        put("artist", track.artist)
     }
 
     private fun JsonObject.playlist(): PortablePlaylist {

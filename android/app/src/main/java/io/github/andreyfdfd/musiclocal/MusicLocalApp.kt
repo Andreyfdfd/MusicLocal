@@ -6,6 +6,7 @@ import androidx.room.Room
 import io.github.andreyfdfd.musiclocal.library.AudioLibrary
 import io.github.andreyfdfd.musiclocal.mix.MixCatalog
 import io.github.andreyfdfd.musiclocal.playback.PlaybackStore
+import io.github.andreyfdfd.musiclocal.profile.ProfileTransfer
 import io.github.andreyfdfd.musiclocal.storage.LibraryDatabase
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -34,6 +35,7 @@ class MusicLocalApp : Application() {
     }
 
     private val database by lazy { Room.databaseBuilder(this, LibraryDatabase::class.java, "library.db").build() }
+    internal val profileTransfer by lazy { ProfileTransfer(database, contentResolver) }
     private val historyScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val historyWrites = Mutex()
     internal val library by lazy {
