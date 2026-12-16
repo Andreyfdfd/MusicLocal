@@ -18,7 +18,7 @@ internal fun LocalTrack.withLibraryKeys() = copy(
     genreKey = searchKey(genre),
 )
 
-internal enum class LibrarySection { Tracks, Albums, Artists, Genres, Favorites, Playlists }
+internal enum class LibrarySection { Tracks, Albums, Artists, Genres, Favorites, Playlists, History }
 internal enum class TrackSort { Title, Artist, Album }
 internal enum class GroupKind { Album, Artist, Genre }
 
@@ -38,6 +38,7 @@ internal data class LibraryTrack(
     val artist: String?,
     val album: String?,
     val favorite: Boolean,
+    val listenedAtMs: Long? = null,
 )
 
 internal data class LibraryPlaylist(val id: String, val name: String, val trackCount: Int)

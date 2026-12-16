@@ -16,6 +16,7 @@ import io.github.andreyfdfd.musiclocal.mix.GenreRules
 import io.github.andreyfdfd.musiclocal.mix.MixCatalog
 import io.github.andreyfdfd.musiclocal.storage.BrowseDao
 import io.github.andreyfdfd.musiclocal.storage.Favorite
+import io.github.andreyfdfd.musiclocal.storage.ListeningHistory
 import io.github.andreyfdfd.musiclocal.storage.LocalTrack
 import io.github.andreyfdfd.musiclocal.storage.Playlist
 import io.github.andreyfdfd.musiclocal.storage.TrackDao
@@ -59,6 +60,7 @@ internal class AudioLibrary(
     private val dao: TrackDao,
     private val browse: BrowseDao,
     private val userLibrary: UserLibraryDao,
+    private val history: ListeningHistory,
 ) {
     val playlists = userLibrary.playlists()
     private val genreRules by lazy {
@@ -113,6 +115,9 @@ internal class AudioLibrary(
         Log.i("MusicLocal", "Index: ${indexed.size} scanned, $changes, ${SystemClock.elapsedRealtime() - start} ms")
     }
 
+    val recent = history.recent(5)
+    fun playingTrack(uri: String) = browse.playingTrack(uri)
+
     fun observe(request: LibraryRequest): Flow<LibraryContent> {
         val sort = request.sort.name
         if (request.searching) {
@@ -131,6 +136,7 @@ internal class AudioLibrary(
                 LibrarySection.Artists -> browse.artists().map { LibraryContent(artists = it) }
                 LibrarySection.Genres -> browse.genres().map { LibraryContent(genres = it) }
                 LibrarySection.Favorites -> browse.favorites().map { LibraryContent(tracks = it) }
+                LibrarySection.History -> history.recent(500).map { LibraryContent(tracks = it) }
                 LibrarySection.Playlists -> playlists.map { LibraryContent(playlists = it) }
             }
             is LibraryPage.Group -> {

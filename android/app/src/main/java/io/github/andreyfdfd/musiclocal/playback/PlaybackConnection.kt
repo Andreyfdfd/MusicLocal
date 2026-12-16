@@ -29,6 +29,7 @@ data class PlaybackState(
     val portableMediaId: String? = null,
     val title: String? = null,
     val artist: String? = null,
+    val album: String? = null,
     val positionMs: Long = 0,
     val durationMs: Long? = null,
     val status: PlaybackStatus = PlaybackStatus.Idle,
@@ -185,6 +186,7 @@ internal class PlaybackConnection(private val context: Context, private val scop
             portableMediaId = item?.portableMediaId,
             title = player.mediaMetadata.title?.toString(),
             artist = player.mediaMetadata.artist?.toString(),
+            album = player.mediaMetadata.albumTitle?.toString(),
             positionMs = player.currentPosition.coerceAtLeast(0),
             durationMs = player.duration.takeUnless { it == C.TIME_UNSET },
             status = when (player.playbackState) {

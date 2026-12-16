@@ -111,4 +111,7 @@
     <string name="mix_pop">Pop</string>
     <string name="mix_folk">Folk</string>
     <string name="mix_other">Other</string>
+    <string name="history">History</string>
+    <string name="recently_played">Recently played</string>
+    <string name="history_empty">No listening history yet</string>
 </resources>

@@ -15,6 +15,7 @@ internal fun QueueTrack.mediaItem(mixCategory: String? = null): MediaItem = Medi
         MediaMetadata.Builder()
             .setTitle(title)
             .setArtist(artist)
+            .setAlbumTitle(album)
             .setExtras(Bundle().apply {
                 putString(PORTABLE_MEDIA_ID, portableMediaId)
                 putString(MIX_CATEGORY, mixCategory)
@@ -34,6 +35,7 @@ internal fun MediaItem.queueTrack(): QueueTrack = QueueTrack(
     title = mediaMetadata.title?.toString().orEmpty(),
     artist = mediaMetadata.artist?.toString(),
     portableMediaId = portableMediaId,
+    album = mediaMetadata.albumTitle?.toString(),
 )
 
 internal fun Int.asRepeatMode() = when (this) {

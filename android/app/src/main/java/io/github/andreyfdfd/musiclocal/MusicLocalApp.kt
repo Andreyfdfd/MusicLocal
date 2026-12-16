@@ -10,6 +10,11 @@ import io.github.andreyfdfd.musiclocal.storage.LibraryDatabase
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import io.github.andreyfdfd.musiclocal.storage.ListeningSession
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.catch
@@ -28,8 +33,24 @@ class MusicLocalApp : Application() {
         }.stateIn(catalogScope, SharingStarted.WhileSubscribed(5_000, 0), null)
     }
 
+    private val database by lazy { Room.databaseBuilder(this, LibraryDatabase::class.java, "library.db").build() }
+    private val historyScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val historyWrites = Mutex()
     internal val library by lazy {
-        val database = Room.databaseBuilder(this, LibraryDatabase::class.java, "library.db").build()
-        AudioLibrary(this, database.tracks(), database.browse(), database.userLibrary())
+        AudioLibrary(this, database.tracks(), database.browse(), database.userLibrary(), database.history())
+    }
+
+    internal fun saveListeningSession(session: ListeningSession) {
+        historyScope.launch {
+            historyWrites.withLock {
+                try {
+                    database.history().save(session)
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (error: Exception) {
+                    Log.w("MusicLocal", "Could not write listening history", error)
+                }
+            }
+        }
     }
 }

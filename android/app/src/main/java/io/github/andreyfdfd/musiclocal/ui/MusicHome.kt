@@ -122,6 +122,7 @@ internal fun MusicHome(
     val request by model.request.collectAsStateWithLifecycle()
     val result by model.result.collectAsStateWithLifecycle()
     val status by model.status.collectAsStateWithLifecycle()
+    val recent by model.recent.collectAsStateWithLifecycle()
     val selection by model.selection.collectAsStateWithLifecycle()
     val content = result.takeIf { it.request == request }?.content
     val isSection = request.page is LibraryPage.Section
@@ -141,7 +142,7 @@ internal fun MusicHome(
     Scaffold(
         bottomBar = {
             Column {
-                PlayerDock(model.playback, motion)
+                PlayerDock(model, motion)
                 NavigationBar(containerColor = LunarFlow.surface) {
                     for (tab in Destination.entries) {
                         val selected = tab == destination
@@ -194,6 +195,20 @@ internal fun MusicHome(
                                         TextButton(onClick = { navigate(Destination.Collection) }) {
                                             Text(stringResource(R.string.browse_collection))
                                         }
+                                    }
+                                }
+                                if (destination == Destination.Home && recent.isNotEmpty()) {
+                                    item(key = "recent-header") { GroupHeading(R.string.recently_played) }
+                                    items(recent, key = { "recent:${it.key}" }) { track ->
+                                        TrackRow(
+                                            track, selected = selection.uri == track.contentUri && track.contentUri != null,
+                                            playable = !denied && selection.canSelect && track.contentUri != null,
+                                            unavailable = denied || track.contentUri == null,
+                                            onPlay = { model.playRecent(track) },
+                                            onFavorite = { model.toggleFavorite(track) },
+                                            onAdd = { model.showDialog(PlaylistDialog.Pick(track)) },
+                                            onRemove = null, onMoveUp = null, onMoveDown = null,
+                                        )
                                     }
                                 }
                                 if (denied) item(key = "permission", contentType = "message") {
@@ -430,6 +445,7 @@ private fun LibraryEmpty(request: LibraryRequest, content: LibraryContent, model
             LunarCat()
             LibraryMessage(R.string.favorites_empty, R.string.favorites_empty_body)
         }
+        section?.section == LibrarySection.History -> LibraryMessage(R.string.history_empty)
         section?.section == LibrarySection.Genres -> LibraryMessage(R.string.genres_empty, R.string.genres_empty_body)
         request.page is LibraryPage.Playlist && content.playlist == null -> LibraryMessage(R.string.playlist_missing)
         request.page is LibraryPage.Playlist -> LibraryMessage(R.string.playlist_empty, R.string.playlist_empty_body)
@@ -474,7 +490,7 @@ private fun SortMenu(selected: TrackSort, onSort: (TrackSort) -> Unit) {
 
 private fun LibraryPage.keepsUserDataVisible() =
     this is LibraryPage.Playlist || this is LibraryPage.Section &&
-        (section == LibrarySection.Favorites || section == LibrarySection.Playlists)
+        (section == LibrarySection.Favorites || section == LibrarySection.Playlists || section == LibrarySection.History)
 
 private fun LibraryRequest.canSort() =
     searching || page == LibraryPage.Section(LibrarySection.Tracks) ||
@@ -487,6 +503,7 @@ private fun sectionLabel(section: LibrarySection) = when (section) {
     LibrarySection.Genres -> R.string.genres
     LibrarySection.Favorites -> R.string.favorites
     LibrarySection.Playlists -> R.string.playlists
+    LibrarySection.History -> R.string.history
 }
 
 private fun sectionGlyph(section: LibrarySection) = when (section) {
@@ -496,4 +513,5 @@ private fun sectionGlyph(section: LibrarySection) = when (section) {
     LibrarySection.Genres -> Glyph.Genre
     LibrarySection.Favorites -> Glyph.Heart
     LibrarySection.Playlists -> Glyph.Playlist
+    LibrarySection.History -> Glyph.Repeat
 }

@@ -8,7 +8,7 @@ import kotlinx.coroutines.flow.Flow
 
 private const val TRACKS =
     "SELECT t.contentUri AS `key`, t.contentUri, t.portableMediaId AS mediaId, t.title, t.artist, t.album, " +
-        "(f.mediaId IS NOT NULL) AS favorite FROM tracks t LEFT JOIN favorites f ON f.mediaId = t.portableMediaId " +
+        "(f.mediaId IS NOT NULL) AS favorite, NULL AS listenedAtMs FROM tracks t LEFT JOIN favorites f ON f.mediaId = t.portableMediaId " +
         "WHERE t.available = 1"
 private const val ORDER =
     " ORDER BY CASE :sort WHEN 'Artist' THEN t.artistKey WHEN 'Album' THEN t.albumKey ELSE t.titleKey END, " +
@@ -39,6 +39,9 @@ private const val SAVED_TRACK =
 
 @Dao
 internal interface BrowseDao {
+    @Query("$TRACKS AND t.contentUri = :uri LIMIT 1")
+    fun playingTrack(uri: String): Flow<LibraryTrack?>
+
     @Query("$TRACKS$ORDER")
     fun allTracks(sort: String): Flow<List<LibraryTrack>>
 
@@ -75,11 +78,11 @@ internal interface BrowseDao {
     @Query("$TRACKS AND t.genreKey = :key$ORDER")
     fun genreTracks(key: String, sort: String): Flow<List<LibraryTrack>>
 
-    @Query("${SAVED_TRACK}1 AS favorite FROM favorites s$REPRESENTATIVE ORDER BY COALESCE(t.titleKey, lower(s.title)), s.mediaId")
+    @Query("${SAVED_TRACK}1 AS favorite, NULL AS listenedAtMs FROM favorites s$REPRESENTATIVE ORDER BY COALESCE(t.titleKey, lower(s.title)), s.mediaId")
     fun favorites(): Flow<List<LibraryTrack>>
 
     @Query("""
-        ${SAVED_TRACK}(f.mediaId IS NOT NULL) AS favorite FROM playlist_entries s
+        ${SAVED_TRACK}(f.mediaId IS NOT NULL) AS favorite, NULL AS listenedAtMs FROM playlist_entries s
         $REPRESENTATIVE LEFT JOIN favorites f ON f.mediaId = s.mediaId
         WHERE s.playlistId = :id ORDER BY s.position, s.mediaId
     """)

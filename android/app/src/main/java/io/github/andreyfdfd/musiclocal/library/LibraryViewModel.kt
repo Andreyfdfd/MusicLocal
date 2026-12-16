@@ -25,6 +25,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -58,8 +59,13 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
     val request = mutableRequest.asStateFlow()
     val dialog = mutableDialog.asStateFlow()
     val messages = mutableMessages.asSharedFlow()
+    val recent = library.recent.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
     val playlists = library.playlists.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
     val playback = PlaybackConnection(application, viewModelScope)
+    val playingTrack = playback.state.map { it.currentUri }.distinctUntilChanged()
+        .flatMapLatest { uri -> if (uri == null) flowOf(null) else library.playingTrack(uri) }
+        .catch { error -> Log.w("MusicLocal", "Could not read the current track", error); emit(null) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
     val preferences = (application as MusicLocalApp).preferences
     val mixes = (application as MusicLocalApp).mixes
     val mixPlayback = playback.state.map {
@@ -137,17 +143,25 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
     fun play(track: LibraryTrack) {
         val current = result.value
         val tracks = current.content?.tracks ?: return
-        if (track.contentUri == null || current.request != mutableRequest.value) return
+        if (current.request != mutableRequest.value) return
+        playFrom(track, tracks)
+    }
+
+    fun playRecent(track: LibraryTrack) = playFrom(track, recent.value)
+
+    private fun playFrom(track: LibraryTrack, tracks: List<LibraryTrack>) {
+        val uri = track.contentUri ?: return
+        val requestAtStart = mutableRequest.value
         startPlayback?.cancel()
         startPlayback = viewModelScope.launch {
             val (items, index) = withContext(Dispatchers.Default) {
-                val songs = tracks.filter { it.contentUri != null }
-                val index = songs.indexOfFirst { it.key == track.key }
+                val songs = tracks.filter { it.contentUri != null }.distinctBy { it.contentUri }
+                val index = songs.indexOfFirst { it.contentUri == uri }
                 songs.map {
-                    QueueTrack(checkNotNull(it.contentUri), it.title, it.artist, it.mediaId).mediaItem()
+                    QueueTrack(checkNotNull(it.contentUri), it.title, it.artist, it.mediaId, it.album).mediaItem()
                 } to index
             }
-            if (index >= 0 && current.request == mutableRequest.value && getApplication<Application>().canReadAudio()) {
+            if (index >= 0 && requestAtStart == mutableRequest.value && getApplication<Application>().canReadAudio()) {
                 playback.play(items, index)
             }
         }

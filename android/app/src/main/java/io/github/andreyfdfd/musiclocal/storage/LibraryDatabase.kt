@@ -95,15 +95,17 @@ abstract class TrackDao {
 }
 
 @Database(
-    entities = [LocalTrack::class, Favorite::class, Playlist::class, PlaylistEntry::class],
-    version = 3,
+    entities = [LocalTrack::class, Favorite::class, Playlist::class, PlaylistEntry::class, ListeningSession::class],
+    version = 4,
     autoMigrations = [
         AutoMigration(from = 1, to = 2),
         AutoMigration(from = 2, to = 3, spec = NormalizeLibraryMigration::class),
+        AutoMigration(from = 3, to = 4),
     ],
 )
 abstract class LibraryDatabase : RoomDatabase() {
     abstract fun tracks(): TrackDao
     internal abstract fun browse(): BrowseDao
     internal abstract fun userLibrary(): UserLibraryDao
+    internal abstract fun history(): ListeningHistory
 }

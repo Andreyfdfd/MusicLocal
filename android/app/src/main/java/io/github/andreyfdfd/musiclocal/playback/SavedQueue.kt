@@ -9,6 +9,7 @@ internal data class QueueTrack(
     val title: String,
     val artist: String?,
     val portableMediaId: String?,
+    val album: String? = null,
 ) {
     init {
         require(contentUri.startsWith("content://media/"))

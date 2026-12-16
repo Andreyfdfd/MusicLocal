@@ -28,6 +28,8 @@ import io.github.andreyfdfd.musiclocal.library.canOpenAudio
 import io.github.andreyfdfd.musiclocal.library.canReadAudio
 import io.github.andreyfdfd.musiclocal.library.identifyAudio
 import io.github.andreyfdfd.musiclocal.mix.mixKey
+import io.github.andreyfdfd.musiclocal.storage.ListeningSession
+import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -63,6 +65,8 @@ class PlaybackService : MediaSessionService() {
     private var mix: SavedMix? = null
     private var mixStartJob: Job? = null
     private var cycleJob: Job? = null
+    private data class ActiveListen(val session: ListeningSession, val startedElapsed: Long)
+    private var activeListen: ActiveListen? = null
     private val failedUris = mutableSetOf<String>()
 
     private val listener = object : Player.Listener {
@@ -74,6 +78,13 @@ class PlaybackService : MediaSessionService() {
 
         override fun onEvents(player: Player, events: Player.Events) {
             if (changingQueue) return
+            if (events.containsAny(Player.EVENT_IS_PLAYING_CHANGED, Player.EVENT_MEDIA_ITEM_TRANSITION)) {
+                if (events.contains(Player.EVENT_MEDIA_ITEM_TRANSITION) || !player.isPlaying) {
+                    saveListeningCheckpoint()
+                    activeListen = null
+                }
+                beginListening()
+            }
             if (events.contains(Player.EVENT_IS_PLAYING_CHANGED)) updatePositionCheckpoint()
             val active = mix
             val boundary = active?.nextCycleStart
@@ -151,6 +162,7 @@ class PlaybackService : MediaSessionService() {
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession = session
 
     override fun onDestroy() {
+        saveListeningCheckpoint()
         readPlaylist()
         checkpoint()
         scope.cancel()
@@ -317,6 +329,25 @@ class PlaybackService : MediaSessionService() {
         store.save(snapshot)
     }
 
+    private fun beginListening() {
+        if (!player.isPlaying || activeListen != null) return
+        val item = player.currentMediaItem ?: return
+        val track = item.queueTrack()
+        activeListen = ActiveListen(
+            ListeningSession(
+                UUID.randomUUID().toString(), track.contentUri, track.portableMediaId,
+                track.title, track.artist, System.currentTimeMillis(), 0,
+            ),
+            SystemClock.elapsedRealtime(),
+        )
+    }
+
+    private fun saveListeningCheckpoint() {
+        val active = activeListen ?: return
+        val elapsed = SystemClock.elapsedRealtime() - active.startedElapsed
+        if (elapsed > 0) app.saveListeningSession(active.session.copy(listenedMs = elapsed))
+    }
+
     private fun updatePositionCheckpoint() {
         if (!player.isPlaying) {
             positionJob?.cancel()
@@ -326,6 +357,7 @@ class PlaybackService : MediaSessionService() {
                 while (isActive) {
                     delay(3_000)
                     checkpoint()
+                    saveListeningCheckpoint()
                 }
             }
         }

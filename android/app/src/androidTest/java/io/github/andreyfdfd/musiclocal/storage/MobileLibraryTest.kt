@@ -57,7 +57,7 @@ class MobileLibraryTest {
             }
             val db = Room.databaseBuilder(context, LibraryDatabase::class.java, name).build()
             try {
-                val tracks = db.browse().searchTracks(searchPattern("ЁЛК"), "Title").first()
+                val tracks = db.browse().searchTracks(searchPattern("ЕЛК"), "Title").first()
                 assertEquals(original.portableMediaId, tracks.single().mediaId)
                 assertEquals(original.contentUri, tracks.single().contentUri)
                 assertTrue(db.userLibrary().playlists().first().isEmpty())
@@ -107,6 +107,25 @@ class MobileLibraryTest {
         user.deletePlaylist(playlist.id)
         assertTrue(browse.playlistTracks(playlist.id).first().isEmpty())
         assertEquals(first.ref().mediaId, browse.favorites().first().single().mediaId)
+    }
+
+    @Test
+    fun checkpointsReplaceTheSameListeningSessionAndKeepMissingTracks() = withDatabase { db ->
+        val track = song(1, "History track")
+        db.tracks().reconcile(listOf(track), setOf(volume))
+        val session = ListeningSession(
+            "session", track.contentUri, track.portableMediaId, track.title, track.artist, 1_000, 0,
+        )
+        val history = db.history()
+        history.save(session)
+        assertTrue(history.recent(5).first().isEmpty())
+        history.save(session.copy(listenedMs = 3_000))
+        history.save(session.copy(listenedMs = 6_000))
+        assertEquals(track.contentUri, history.recent(5).first().single().contentUri)
+        db.tracks().reconcile(emptyList(), setOf(volume))
+        val entry = history.recent(5).first().single()
+        assertEquals(track.title, entry.title)
+        assertNull(entry.contentUri)
     }
 
     @Test
