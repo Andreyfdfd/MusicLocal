@@ -116,4 +116,10 @@
     <string name="history">История</string>
     <string name="recently_played">Недавно прослушано</string>
     <string name="history_empty">Истории прослушивания пока нет</string>
+    <string name="lyrics">Текст песни</string>
+    <string name="lyrics_prompt">Выберите локальный файл LRC или TXT для этого трека.</string>
+    <string name="lyrics_open">Открыть файл</string>
+    <string name="lyrics_error">Не удалось прочитать текст песни.</string>
+    <string name="lyrics_empty">В файле нет текста.</string>
+    <string name="queue">Очередь</string>
 </resources>

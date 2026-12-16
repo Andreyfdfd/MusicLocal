@@ -114,4 +114,10 @@
     <string name="history">History</string>
     <string name="recently_played">Recently played</string>
     <string name="history_empty">No listening history yet</string>
+    <string name="lyrics">Lyrics</string>
+    <string name="lyrics_prompt">Choose a local LRC or TXT file for this track.</string>
+    <string name="lyrics_open">Open file</string>
+    <string name="lyrics_error">Could not read the lyrics.</string>
+    <string name="lyrics_empty">No lyrics in this file.</string>
+    <string name="queue">Queue</string>
 </resources>

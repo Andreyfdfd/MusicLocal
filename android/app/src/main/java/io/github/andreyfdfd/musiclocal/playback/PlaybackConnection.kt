@@ -46,6 +46,10 @@ data class PlaybackState(
     val hasPrevious: Boolean = false,
     val hasNext: Boolean = false,
     val mixCategory: String? = null,
+    val queueSize: Int = 0,
+    val queueIndex: Int = -1,
+    val queueRevision: Int = 0,
+    val canSeekQueue: Boolean = false,
 )
 
 internal class PlaybackConnection(private val context: Context, private val scope: CoroutineScope) {
@@ -56,9 +60,11 @@ internal class PlaybackConnection(private val context: Context, private val scop
     private var controller: MediaController? = null
     private var visible = false
     private var positionJob: Job? = null
+    private var queueRevision = 0
 
     private val listener = object : Player.Listener {
         override fun onEvents(player: Player, events: Player.Events) {
+            if (events.contains(Player.EVENT_TIMELINE_CHANGED)) queueRevision++
             publish(player)
             updatePositionObserver()
         }
@@ -141,6 +147,20 @@ internal class PlaybackConnection(private val context: Context, private val scop
         player.seekTo(positionMs.coerceAtLeast(0))
     }
 
+    fun queueTitle(index: Int): String? {
+        val player = controller ?: return null
+        if (!player.isCommandAvailable(Player.COMMAND_GET_TIMELINE) || index !in 0 until player.mediaItemCount) return null
+        return player.getMediaItemAt(index).mediaMetadata.title?.toString()
+    }
+
+    fun playQueueIndex(index: Int) {
+        val player = controller ?: return
+        if (!state.value.canSeekQueue || index !in 0 until player.mediaItemCount) return
+        player.seekToDefaultPosition(index)
+        if (player.playbackState == Player.STATE_IDLE && player.isCommandAvailable(Player.COMMAND_PREPARE)) player.prepare()
+        if (player.isCommandAvailable(Player.COMMAND_PLAY_PAUSE)) player.play()
+    }
+
     fun toggleShuffle() {
         val player = controller?.takeIf { mutableState.value.canShuffle } ?: return
         player.shuffleModeEnabled = !player.shuffleModeEnabled
@@ -214,6 +234,10 @@ internal class PlaybackConnection(private val context: Context, private val scop
                 player.isCommandAvailable(Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM),
             hasNext = player.hasNextMediaItem() && player.isCommandAvailable(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM),
             mixCategory = mixCategory,
+            queueSize = if (player.isCommandAvailable(Player.COMMAND_GET_TIMELINE)) player.mediaItemCount else 0,
+            queueIndex = player.currentMediaItemIndex,
+            queueRevision = queueRevision,
+            canSeekQueue = player.isCommandAvailable(Player.COMMAND_SEEK_TO_MEDIA_ITEM),
         )
     }
 

@@ -16,10 +16,13 @@ import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -29,12 +32,14 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberSliderState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -115,7 +120,7 @@ internal fun PlayerDock(model: LibraryViewModel, motion: MotionMode?) {
     if (expanded && state.currentUri != null) {
         val track by model.playingTrack.collectAsStateWithLifecycle()
         ListeningScreen(
-            state, playback, track?.takeIf { it.contentUri == state.currentUri },
+            state, playback, motion, track?.takeIf { it.contentUri == state.currentUri },
             onFavorite = model::toggleFavorite,
             onAdd = { expanded = false; model.showDialog(PlaylistDialog.Pick(it)) },
             onClose = { expanded = false },
@@ -128,11 +133,14 @@ internal fun PlayerDock(model: LibraryViewModel, motion: MotionMode?) {
 private fun ListeningScreen(
     state: PlaybackState,
     playback: PlaybackConnection,
+    motion: MotionMode?,
     track: LibraryTrack?,
     onFavorite: (LibraryTrack) -> Unit,
     onAdd: (LibraryTrack) -> Unit,
     onClose: () -> Unit,
 ) {
+    var showLyrics by rememberSaveable { mutableStateOf(false) }
+    var showQueue by rememberSaveable { mutableStateOf(false) }
     Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         Surface(color = LunarFlow.deepBackground, modifier = Modifier.fillMaxSize()) {
             Column(
@@ -204,6 +212,12 @@ private fun ListeningScreen(
                     PlayButton(state, playback::toggle)
                     GlyphButton(Glyph.Next, stringResource(R.string.next), playback::next, enabled = state.hasNext)
                 }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextButton(onClick = { showLyrics = true }) { Text(stringResource(R.string.lyrics)) }
+                    TextButton(onClick = { showQueue = true }, enabled = state.queueSize > 0) {
+                        Text(stringResource(R.string.queue))
+                    }
+                }
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChip(
                         selected = state.shuffleEnabled, onClick = playback::toggleShuffle, enabled = state.canShuffle,
@@ -223,6 +237,35 @@ private fun ListeningScreen(
             }
         }
     }
+    if (showLyrics) LyricsDialog(state, motion, playback::seek) { showLyrics = false }
+    if (showQueue) QueueDialog(state, playback) { showQueue = false }
+}
+
+@Composable
+private fun QueueDialog(state: PlaybackState, playback: PlaybackConnection, onClose: () -> Unit) {
+    val list = rememberLazyListState(initialFirstVisibleItemIndex = state.queueIndex.coerceAtLeast(0))
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text(stringResource(R.string.queue)) },
+        text = {
+            LazyColumn(state = list, modifier = Modifier.heightIn(max = 350.dp)) {
+                items(state.queueSize, key = { index -> "${state.queueRevision}:$index" }) { index ->
+                    val title = remember(state.queueRevision, index) { playback.queueTitle(index) }
+                    TextButton(
+                        onClick = { playback.playQueueIndex(index) },
+                        enabled = state.canSeekQueue,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            title ?: stringResource(R.string.no_selection),
+                            color = if (index == state.queueIndex) LunarFlow.accent else LunarFlow.foreground,
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onClose) { Text(stringResource(R.string.back)) } },
+    )
 }
 
 @Composable
