@@ -34,3 +34,9 @@ Original Music Local code is licensed under [MIT](LICENSE). Distribution of bina
 
 
 [Official website](https://lunar-web-lovat.vercel.app/)
+
+## Contributors and mascot
+
+<img src="assets/lunar-cat.svg" width="112" alt="Happy Lunar Cat">
+
+**Lunar Cat** — official mascot of the Lunar ecosystem (honorary, non-code contributor).

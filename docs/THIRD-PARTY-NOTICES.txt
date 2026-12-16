@@ -1,4 +1,4 @@
-Music Local 2.0.0 — third-party notices
+Music Local 2.2.0 — third-party notices
 
 The application includes the following components. Exact Python package versions
 are recorded in BUILD_INFO.txt. License notices shipped with the components
@@ -27,6 +27,19 @@ https://pyinstaller.org/en/stable/license.html
 https://github.com/dotnet/runtime
 https://github.com/dotnet/winforms
 
-This notice accompanies an installation candidate. Before external binary
-distribution, the project owner must settle the Music Local license and
-provide the corresponding sources and notices required by the selected terms.
+Original Music Local code is licensed under MIT.
+Third-party components retain their respective licenses.
+Distribution must comply with all applicable GPL,
+LGPL and corresponding-source requirements.
+
+Lunar Installer Atmosphere
+--------------------------
+Track: White Rosehip (Beta 2026)
+Artist: Complex Numbers / Victor Argonov
+Original melodies credited to Alexey Rybnikov
+and Kombinaciya, subject to verification.
+
+The recording is not covered by the Music Local MIT license.
+The project owner reports permission from Victor Argonov.
+Public redistribution requires verification of all applicable
+recording, composition and arrangement rights.
