@@ -22,6 +22,7 @@ internal class PlaybackStore(file: File) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val lock = Mutex()
     private var persisted: SavedQueue? = null
+    private var latestWrite = 0L
 
     suspend fun load(): SavedQueue? = lock.withLock {
         withContext(Dispatchers.IO) {
@@ -39,15 +40,18 @@ internal class PlaybackStore(file: File) {
         }
     }
 
+    // Called on the playback service's main thread.
     fun save(snapshot: SavedQueue) {
+        val revision = ++latestWrite
         scope.launch {
             lock.withLock {
-                if (snapshot == persisted) return@withLock
+                if (revision != latestWrite || snapshot == persisted) return@withLock
                 withContext(Dispatchers.IO) {
                     try {
+                        val bytes = QueueCodec.encode(snapshot)
                         val output = file.startWrite()
                         try {
-                            output.write(QueueCodec.encode(snapshot))
+                            output.write(bytes)
                             file.finishWrite(output)
                             persisted = snapshot
                         } catch (error: IOException) {
