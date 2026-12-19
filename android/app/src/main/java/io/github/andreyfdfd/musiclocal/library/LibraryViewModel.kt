@@ -57,6 +57,7 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
     private val mutableMessages = MutableSharedFlow<Int>(extraBufferCapacity = 1)
     private val reload = MutableStateFlow(0)
     private var scan: Job? = null
+    private var refreshPending = false
     private var startPlayback: Job? = null
 
     val status = mutableStatus.asStateFlow()
@@ -173,18 +174,20 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
 
     fun setScanRules(rules: ScanRules) {
         preferences.setScanRules(rules)
-        scan?.cancel()
-        scan = null
         refresh()
     }
 
     fun refresh() {
         if (!getApplication<Application>().canReadAudio()) {
+            refreshPending = false
             scan?.cancel()
             mutableStatus.value = LibraryStatus.PermissionRequired
             return
         }
-        if (scan?.isActive == true) return
+        if (scan?.isActive == true) {
+            refreshPending = true
+            return
+        }
         if (result.value.failed) reload.update { it + 1 }
 
         scan = viewModelScope.launch {
@@ -197,9 +200,15 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
             } catch (error: SecurityException) {
                 Log.w("MusicLocal", "Audio access was denied during scan", error)
                 mutableStatus.value = LibraryStatus.PermissionRequired
-            } catch (error: RuntimeException) {
+            } catch (error: Exception) {
                 Log.w("MusicLocal", "Audio library scan failed", error)
                 mutableStatus.value = LibraryStatus.Error
+            } finally {
+                scan = null
+                if (refreshPending) {
+                    refreshPending = false
+                    refresh()
+                }
             }
         }
     }
