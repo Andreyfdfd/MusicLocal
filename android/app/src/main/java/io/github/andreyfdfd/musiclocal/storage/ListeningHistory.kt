@@ -70,20 +70,20 @@ internal interface ListeningHistory {
             SELECT MAX(e.id) AS id, e.identity, e.startedAtMs FROM eligible e
             JOIN latest l ON e.identity = l.identity AND e.startedAtMs = l.newest
             GROUP BY e.identity, e.startedAtMs
-            ORDER BY e.startedAtMs DESC, e.identity LIMIT :limit
+            ORDER BY e.startedAtMs DESC, e.identity
         )
         SELECT latestSession.identity AS `key`, t.contentUri, s.mediaId, COALESCE(t.title, s.title) AS title,
                COALESCE(t.artist, s.artist) AS artist, COALESCE(t.album, s.album) AS album, t.durationMs, COALESCE(t.albumArtist, s.albumArtist) AS albumArtist,
                (f.mediaId IS NOT NULL) AS favorite, s.startedAtMs AS listenedAtMs
         FROM selected latestSession JOIN listening_sessions s ON s.id = latestSession.id
-        LEFT JOIN tracks t ON t.contentUri = CASE WHEN NULLIF(s.mediaId, '') IS NULL THEN
+        JOIN tracks t ON t.contentUri = CASE WHEN NULLIF(s.mediaId, '') IS NULL THEN
             (SELECT uri.contentUri FROM tracks uri WHERE uri.contentUri = s.contentUri AND uri.available = 1)
         ELSE
             (SELECT same.contentUri FROM tracks same WHERE same.portableMediaId = s.mediaId AND same.available = 1
              ORDER BY same.contentUri LIMIT 1)
         END
         LEFT JOIN favorites f ON f.mediaId = s.mediaId
-        ORDER BY s.startedAtMs DESC, latestSession.identity
+        ORDER BY s.startedAtMs DESC, latestSession.identity LIMIT :limit
     """)
     fun recent(limit: Int): Flow<List<LibraryTrack>>
 }
