@@ -97,6 +97,11 @@ internal class AudioLibrary(
             val folders = mutableSetOf<String>()
             val indexed = readMediaStore(rules, folders, excluded).mapNotNull { track ->
                 ensureActive()
+                if (!resolver.canOpenAudio(track.contentUri.toUri())) {
+                    checkPermission()
+                    excluded += track.contentUri
+                    return@mapNotNull null
+                }
                 val cached = previous[track.contentUri]?.takeIf {
                     it.available &&
                         track.sizeBytes != null &&
