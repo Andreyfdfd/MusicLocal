@@ -58,6 +58,7 @@ internal class LunarPreferences(context: Context, scope: CoroutineScope) {
                     storage.getStringSet("music_folders", emptySet()).orEmpty().toSet(),
                     storage.getStringSet("excluded_folders", emptySet()).orEmpty().toSet(),
                     storage.getInt("minimum_seconds", 0).coerceIn(0, 300),
+                    storage.getStringSet("excluded_uris", emptySet()).orEmpty().toSet(),
                 ),
             )
         }
@@ -70,6 +71,7 @@ internal class LunarPreferences(context: Context, scope: CoroutineScope) {
             putStringSet("music_folders", rules.musicFolders)
             putStringSet("excluded_folders", rules.excludedFolders)
             putInt("minimum_seconds", rules.minimumSeconds)
+            putStringSet("excluded_uris", rules.excludedUris)
         }
         mutableOptions.value = current.copy(scanRules = rules)
     }
