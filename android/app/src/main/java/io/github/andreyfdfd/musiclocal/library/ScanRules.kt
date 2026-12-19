@@ -9,7 +9,7 @@ internal data class ScanRules(
     val minimumSeconds: Int = 0,
     val excludedUris: Set<String> = emptySet(),
 ) {
-    fun includes(folder: String?, systemSound: Boolean, durationMs: Long? = null, displayName: String? = null): Boolean {
+    fun includes(folder: String?, systemSound: Boolean, durationMs: Long? = null, displayName: String? = null, mimeType: String? = null): Boolean {
         if (excludedFolders.any { folder.isWithin(it) }) return false
         if (minimumSeconds > 0 && durationMs != null && durationMs > 0 && durationMs < minimumSeconds * 1000L) return false
         if (!smart) return true
@@ -18,6 +18,10 @@ internal data class ScanRules(
         if (displayName != null && recordingName.containsMatchIn(displayName)) return false
         val parts = folder.orEmpty().substringAfter(':').split('/')
         val normalizedParts = parts.map { it.replace(separators, "") }
+        val messenger = normalizedParts.any { it in messengerSources }
+        val voiceFormat = mimeType?.lowercase(Locale.ROOT) in setOf("audio/ogg", "audio/opus", "audio/amr", "audio/amr-wb", "audio/3gpp") ||
+            displayName?.substringAfterLast('.', "")?.lowercase(Locale.ROOT) in setOf("ogg", "oga", "opus", "amr")
+        if (messenger && voiceFormat && displayName?.substringBeforeLast('.')?.matches(voiceFileName) == true) return false
         val vkSource = normalizedParts.any { it in vkSources }
         if (vkSource && normalizedParts.any { it in vkNonMusic }) return false
         return parts.none { part -> part.replace(separators, "") in nonMusic } &&
@@ -32,6 +36,8 @@ internal data class ScanRules(
     companion object {
         private val recordingName = Regex("""^(?:record|recording|screen[_ -]?record(?:ing)?|voice[_ -]?record(?:ing)?)[_ -]+\d{4}[-_.]?\d{2}[-_.]?\d{2}(?:[^\p{L}]|$)""", RegexOption.IGNORE_CASE)
         private val separators = Regex("[^\\p{L}\\p{N}]")
+        private val messengerSources = setOf("telegram", "ayugram", "orgtelegrammessenger", "comayugram", "xyznextaloneayugram")
+        private val voiceFileName = Regex("""(?:-?\d+(?:[_-]\d+)*|(?:voice|audio)[_-]\d+(?:[_-]\d+)*)""", RegexOption.IGNORE_CASE)
         private val vkSources = setOf("vk", "vkontakte", "comvkontakteandroid", "vkvideo", "comvkvideo", "вконтакте", "вквидео")
         private val vkNonMusic = setOf("video", "videos", "videocache", "videoaudio", "extractedaudio", "temp", "tmp", "voice", "voicemessages", "видео")
         private val nonMusic = setOf(
@@ -39,10 +45,10 @@ internal data class ScanRules(
             "callrecorder", "phonerecord", "phonerecordings", "phonerecorder",
             "record", "recorder", "recordings", "recording", "soundrecord",
             "soundrecorder", "soundrecordings", "voicerecord", "voicerecorder",
-            "voicerecordings", "voice", "voicenotes", "voicemessages", "telegramaudio",
+            "voicerecordings", "voice", "voicenotes", "voicemessages",
             "telegramvoicenotes", "telegramvoice", "whatsappvoice",
             "записидиктофона", "аудиозаписидиктофона",
-            "whatsappvoicenotes", "whatsappaudio", "tgaudio", "sent", "cache", "audiocache",
+            "whatsappvoicenotes", "whatsappaudio", "sent", "cache", "audiocache",
             "ringtones", "ringtone", "alarms", "alarm", "notifications", "notification",
             "systemsounds", "ui", "записизвонков", "диктофон", "голосовыесообщения",
         )
