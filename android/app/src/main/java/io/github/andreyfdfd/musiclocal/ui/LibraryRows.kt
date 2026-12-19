@@ -50,6 +50,7 @@ internal fun TrackRow(
     onRemove: (() -> Unit)?,
     onMoveUp: (() -> Unit)?,
     onMoveDown: (() -> Unit)?,
+    onExclude: (() -> Unit)? = null,
 ) {
     val shape = RoundedCornerShape(LunarFlow.cardRadius)
     Row(
@@ -95,11 +96,15 @@ internal fun TrackRow(
             Glyph.Heart, favoriteLabel, onFavorite, enabled = track.mediaId != null,
             ink = if (track.favorite) LunarFlow.accent else LunarFlow.muted, filled = track.favorite,
         )
-        if (track.mediaId != null) {
+        if (track.mediaId != null || onExclude != null) {
             RowMenu(stringResource(R.string.track_actions, track.title)) { close ->
-                DropdownMenuItem(
+                if (track.mediaId != null) DropdownMenuItem(
                     text = { Text(stringResource(R.string.add_to_playlist)) },
                     onClick = { close(); onAdd() },
+                )
+                if (onExclude != null) DropdownMenuItem(
+                    text = { Text(stringResource(R.string.scan_exclude_track)) },
+                    onClick = { close(); onExclude() },
                 )
                 if (onMoveUp != null) DropdownMenuItem(
                     text = { Text(stringResource(R.string.move_up)) },
