@@ -17,6 +17,9 @@ internal data class ScanRules(
         if (musicFolders.isNotEmpty() || systemSound) return false
         if (displayName != null && recordingName.containsMatchIn(displayName)) return false
         val parts = folder.orEmpty().substringAfter(':').split('/')
+        val normalizedParts = parts.map { it.replace(separators, "") }
+        val vkSource = normalizedParts.any { it in vkSources }
+        if (vkSource && normalizedParts.any { it in vkNonMusic }) return false
         return parts.none { part -> part.replace(separators, "") in nonMusic } &&
             parts.zipWithNext().none { (first, second) ->
                 first == "android" && second in setOf("data", "obb")
@@ -29,6 +32,8 @@ internal data class ScanRules(
     companion object {
         private val recordingName = Regex("""^(?:record|recording|screen[_ -]?record(?:ing)?|voice[_ -]?record(?:ing)?)[_ -]+\d{4}[-_.]?\d{2}[-_.]?\d{2}(?:[^\p{L}]|$)""", RegexOption.IGNORE_CASE)
         private val separators = Regex("[^\\p{L}\\p{N}]")
+        private val vkSources = setOf("vk", "vkontakte", "comvkontakteandroid", "vkvideo", "comvkvideo", "вконтакте", "вквидео")
+        private val vkNonMusic = setOf("video", "videos", "videocache", "videoaudio", "extractedaudio", "temp", "tmp", "voice", "voicemessages", "видео")
         private val nonMusic = setOf(
             "call", "calls", "callrecord", "callrecords", "callrecording", "callrecordings",
             "callrecorder", "phonerecord", "phonerecordings", "phonerecorder",
