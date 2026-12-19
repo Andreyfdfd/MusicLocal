@@ -59,12 +59,17 @@ private object ArtworkCache {
                 val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                 BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
                 val imageEdge = maxOf(options.outWidth, options.outHeight)
-                if (imageEdge <= 0) return@withPermit null
+                if (imageEdge <= 0) {
+                    missing.put(key, true)
+                    return@withPermit null
+                }
                 var sample = 1
                 while (imageEdge / sample > maxEdge * 2) sample *= 2
                 options.inJustDecodeBounds = false
                 options.inSampleSize = sample
-                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)?.also { images.put(key, it) }
+                val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
+                if (bitmap == null) missing.put(key, true) else images.put(key, bitmap)
+                bitmap
             }
         }
 }
