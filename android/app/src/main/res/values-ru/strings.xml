@@ -230,4 +230,6 @@
     <string name="updates_download_apk">Скачать APK в браузере</string>
     <string name="scan_min_duration">Минимальная длительность аудио (секунды)</string>
     <string name="scan_duration_off">Без ограничения</string>
+    <string name="scan_exclude_track">Исключить из медиатеки</string>
+    <string name="scan_restore_tracks">Восстановить исключённые файлы (%1$d)</string>
 </resources>
