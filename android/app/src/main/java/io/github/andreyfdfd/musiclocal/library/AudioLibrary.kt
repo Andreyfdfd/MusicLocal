@@ -98,7 +98,8 @@ internal class AudioLibrary(
             val indexed = readMediaStore(rules, folders, excluded).mapNotNull { track ->
                 ensureActive()
                 val cached = previous[track.contentUri]?.takeIf {
-                    track.sizeBytes != null &&
+                    it.available &&
+                        track.sizeBytes != null &&
                         track.modifiedSeconds != null &&
                         it.sizeBytes == track.sizeBytes &&
                         it.modifiedSeconds == track.modifiedSeconds &&
@@ -108,7 +109,8 @@ internal class AudioLibrary(
                     is AudioIdentity.Identified -> identity.mediaId
                     AudioIdentity.AccessDenied -> {
                         checkPermission()
-                        null
+                        excluded += track.contentUri
+                        return@mapNotNull null
                     }
                     AudioIdentity.Unreadable -> {
                         checkPermission()
@@ -135,6 +137,7 @@ internal class AudioLibrary(
             Triple(indexed, volumes, excluded)
         }
         checkPermission()
+        check(mountedVolumes() == volumes) { "MediaStore volumes changed before reconciliation" }
         val indexedUris = indexed.mapTo(hashSetOf(), LocalTrack::contentUri)
         val missing = dao.snapshot().filter {
             it.volumeName in volumes && it.contentUri !in indexedUris
