@@ -173,6 +173,12 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
 
     val scanFolders = library.folders
 
+    fun excludeTrack(track: LibraryTrack) {
+        val uri = track.contentUri ?: return
+        val rules = preferences.options.value?.scanRules ?: return
+        setScanRules(rules.copy(excludedUris = rules.excludedUris + uri))
+    }
+
     fun setScanRules(rules: ScanRules) {
         preferences.setScanRules(rules)
         refresh()
