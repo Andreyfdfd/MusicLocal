@@ -74,7 +74,10 @@ class PlaybackService : MediaSessionService() {
         override fun onTimelineChanged(timeline: Timeline, reason: Int) {
             if (reason != Player.TIMELINE_CHANGE_REASON_PLAYLIST_CHANGED) return
             readPlaylist()
-            if (!changingQueue && player.currentMediaItem?.mixCategory == null) leaveMix()
+            if (!changingQueue && player.currentMediaItem?.mixCategory == null) {
+                if (player.mediaItemCount > 0) restoreJob?.cancel()
+                leaveMix()
+            }
         }
 
         override fun onEvents(player: Player, events: Player.Events) {
@@ -246,6 +249,7 @@ class PlaybackService : MediaSessionService() {
 
     private fun startMix(category: String) {
         mixStartJob?.cancel()
+        restoreJob?.cancel()
         mixStartJob = scope.launch {
             val items = buildCycle(category)
             if (items.isEmpty() || !canReadAudio()) return@launch
@@ -311,6 +315,7 @@ class PlaybackService : MediaSessionService() {
             val items = buildCycle(active.category, previous, failedUris.toSet())
             if (mix !== active || !canReadAudio()) return@launch
             cycleJob = null
+            if (player.currentMediaItemIndex != player.mediaItemCount - 1) return@launch
             if (items.isEmpty()) {
                 if (player.playerError != null) player.pause()
                 return@launch
