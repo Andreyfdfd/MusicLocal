@@ -12,6 +12,7 @@ import io.github.andreyfdfd.musiclocal.playback.QueueTrack
 import io.github.andreyfdfd.musiclocal.playback.mediaItem
 import io.github.andreyfdfd.musiclocal.updates.UpdateResult
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
@@ -184,13 +185,13 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
             mutableStatus.value = LibraryStatus.PermissionRequired
             return
         }
-        if (scan?.isActive == true) {
+        if (scan != null) {
             refreshPending = true
             return
         }
         if (result.value.failed) reload.update { it + 1 }
 
-        scan = viewModelScope.launch {
+        scan = viewModelScope.launch(start = CoroutineStart.LAZY) {
             if (mutableStatus.value != LibraryStatus.Ready) mutableStatus.value = LibraryStatus.Loading
             try {
                 library.refresh(preferences.options.filterNotNull().first().scanRules)
@@ -211,6 +212,7 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
                 }
             }
         }
+        scan?.start()
     }
 
     fun play(track: LibraryTrack) {
