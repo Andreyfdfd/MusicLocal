@@ -12,7 +12,7 @@ class ScanRulesTest {
             "Recordings/Call Recordings", "Music/CallRecord", "Record/Call Recorder", "Sounds/Voice Recorder",
             "ColorOS/Sound Recorder", "OPPO/Recoder/CallRecord", "OnePlus/Recorder/PhoneRecord",
             "Android/media/com.whatsapp/WhatsApp/Media/WhatsApp Voice Notes/202655",
-            "Telegram/Telegram Audio", "Android/data/com.example/files", "Podcasts/Audio Cache",
+            "Android/data/com.example/files", "Podcasts/Audio Cache",
             "Ringtones", "Alarms", "Notifications",
         )) assertFalse(path, rules.includes(folder(path), false))
         assertFalse(rules.includes(folder("Downloads"), true))
@@ -83,5 +83,16 @@ class ScanRulesTest {
         val explicit = checkNotNull(folder("VK/Video"))
         assertTrue(rules.copy(musicFolders = setOf(explicit)).includes(explicit, false))
         assertTrue(rules.copy(smart = false).includes(explicit, false))
+    }
+    @Test fun messengerVoiceHeuristicsPreserveDownloadedMusic() {
+        val rules = ScanRules()
+        val ayu = folder("Download/AyuGram")
+        assertFalse(rules.includes(ayu, false, 12000L, "2_54517316238107.ogg", "audio/ogg"))
+        assertFalse(rules.includes(ayu, false, 12000L, "1797480307253.opus", "audio/opus"))
+        assertTrue(rules.includes(ayu, false, 180000L, "1797480307253.mp3", "audio/mpeg"))
+        assertTrue(rules.includes(ayu, false, 180000L, "Song.ogg", "audio/ogg"))
+        assertTrue(rules.includes(folder("Telegram/Telegram Audio"), false, 180000L, "Song.mp3", "audio/mpeg"))
+        assertTrue(rules.includes(folder("Music"), false, 12000L, "12345.ogg", "audio/ogg"))
+        assertTrue(rules.copy(smart = false).includes(ayu, false, 12000L, "12345.ogg", "audio/ogg"))
     }
 }
