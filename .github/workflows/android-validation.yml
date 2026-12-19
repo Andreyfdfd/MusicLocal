@@ -3,6 +3,9 @@ on:
   push:
     branches: [feature/android-foundation]
   workflow_dispatch:
+concurrency:
+  group: android-candidate-${{ github.ref }}
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
@@ -44,6 +47,10 @@ jobs:
             android/app/build/test-results/
       - name: Verify APK signing certificate
         run: '"$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs android/app/build/outputs/apk/debug/app-debug.apk'
+      - name: Verify candidate package isolation
+        run: |
+          package=$("$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging android/app/build/outputs/apk/debug/app-debug.apk | sed -n "s/^package: name='\([^']*\)'.*/\1/p")
+          test "$package" = "io.github.andreyfdfd.musiclocal.candidate"
       - name: Upload test APK
         uses: actions/upload-artifact@v4
         with:
