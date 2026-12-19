@@ -226,4 +226,6 @@
     <string name="scan_apply">Apply</string>
     <string name="recap_skip_animation">Skip animation</string>
     <string name="updates_download_apk">Download APK in browser</string>
+    <string name="scan_min_duration">Minimum audio duration (seconds)</string>
+    <string name="scan_duration_off">Off</string>
 </resources>
