@@ -23,17 +23,18 @@ jobs:
           packages: 'platform-tools'
       - name: Install Android SDK
         run: sdkmanager "platforms;android-37.1" "build-tools;36.0.0" "platform-tools"
-      - name: Restore candidate signing key
-        uses: actions/cache@v4
-        with:
-          path: ~/.android/debug.keystore
-          key: musiclocal-candidate-debug-signing-v1
-      - name: Initialize candidate signing key
+      - name: Restore protected candidate signing key
+        env:
+          CANDIDATE_KEY: ${{ secrets.MUSICLOCAL_CANDIDATE_KEYSTORE_B64 }}
+          EXPECTED_CERT: ${{ vars.MUSICLOCAL_CANDIDATE_CERT_SHA256 }}
         run: |
+          set -eu
+          test -n "$CANDIDATE_KEY" || { echo "::error::Candidate keystore secret missing"; exit 1; }
+          [[ "$EXPECTED_CERT" =~ ^[0-9a-f]{64}$ ]] || { echo "::error::Expected certificate variable missing or invalid"; exit 1; }
           mkdir -p "$HOME/.android"
-          if [ ! -f "$HOME/.android/debug.keystore" ]; then
-            keytool -genkeypair -keystore "$HOME/.android/debug.keystore" -storepass android -keypass android -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
-          fi
+          umask 077
+          printf '%s' "$CANDIDATE_KEY" | base64 --decode > "$HOME/.android/debug.keystore"
+          keytool -exportcert -keystore "$HOME/.android/debug.keystore" -storepass android -alias androiddebugkey | sha256sum | cut -d' ' -f1 | grep -Fx "$EXPECTED_CERT"
       - name: Build and validate
         working-directory: android
         run: bash gradlew --no-daemon --console=plain :app:assembleDebug :app:testDebugUnitTest :app:lintDebug
@@ -46,7 +47,14 @@ jobs:
             android/app/build/reports/
             android/app/build/test-results/
       - name: Verify APK signing certificate
-        run: '"$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs android/app/build/outputs/apk/debug/app-debug.apk'
+        env:
+          EXPECTED_CERT: ${{ vars.MUSICLOCAL_CANDIDATE_CERT_SHA256 }}
+        run: |
+          set -eu
+          report=$("$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs android/app/build/outputs/apk/debug/app-debug.apk)
+          printf '%s\n' "$report"
+          actual=$(printf '%s\n' "$report" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p')
+          test "$actual" = "$EXPECTED_CERT"
       - name: Verify candidate package isolation
         run: |
           package=$("$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging android/app/build/outputs/apk/debug/app-debug.apk | sed -n "s/^package: name='\([^']*\)'.*/\1/p")
