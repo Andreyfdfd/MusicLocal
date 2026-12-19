@@ -134,16 +134,16 @@ internal class AudioLibrary(
             }
             check(mountedVolumes() == volumes) { "MediaStore volumes changed during scan" }
             scannedFolders.value = folders
-            Triple(indexed, volumes, excluded)
+            val indexedUris = indexed.mapTo(hashSetOf(), LocalTrack::contentUri)
+            val missing = previous.values.filter {
+                it.volumeName in volumes && it.contentUri !in indexedUris
+            }.map { it.contentUri }
+            Triple(indexed, volumes, excluded to missing)
         }
         checkPermission()
         check(mountedVolumes() == volumes) { "MediaStore volumes changed before reconciliation" }
-        val indexedUris = indexed.mapTo(hashSetOf(), LocalTrack::contentUri)
-        val missing = dao.snapshot().filter {
-            it.volumeName in volumes && it.contentUri !in indexedUris
-        }.map { it.contentUri }
-        val changes = dao.reconcile(indexed, volumes, excluded)
-        scanExclusions.value = excluded + missing
+        val changes = dao.reconcile(indexed, volumes, excluded.first)
+        scanExclusions.value = excluded.first + excluded.second
         Log.i("MusicLocal", "Index: ${indexed.size} scanned, $changes, ${SystemClock.elapsedRealtime() - start} ms")
     }
 
