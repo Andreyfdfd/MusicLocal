@@ -248,7 +248,7 @@ internal class AudioLibrary(
         else emptySet()
 
     suspend fun queueExclusions(rules: ScanRules): Set<String> = withContext(Dispatchers.IO) {
-        if (!rules.smart && rules.excludedFolders.isEmpty() && rules.minimumSeconds == 0) return@withContext emptySet()
+        if (!rules.smart && rules.excludedFolders.isEmpty() && rules.minimumSeconds == 0 && rules.excludedUris.isEmpty()) return@withContext emptySet()
         checkPermission()
         buildSet { readMediaStore(rules, mutableSetOf(), this, metadata = false) }
     }
@@ -308,7 +308,7 @@ internal class AudioLibrary(
                     val uri = ContentUris.withAppendedId(collection, it.getLong(idColumn))
                     val folder = scanFolder(volume, it.tag(relative), it.tag(absolute))
                     folder?.let(folders::add)
-                    if (!rules.includes(folder, soundFlags.any { flag -> it.nonNegativeLong(flag) == 1L }, it.nonNegativeLong(durationColumn), it.tag(nameColumn))) {
+                    if (uri.toString() in rules.excludedUris || !rules.includes(folder, soundFlags.any { flag -> it.nonNegativeLong(flag) == 1L }, it.nonNegativeLong(durationColumn), it.tag(nameColumn))) {
                         excluded += uri.toString()
                         continue
                     }
