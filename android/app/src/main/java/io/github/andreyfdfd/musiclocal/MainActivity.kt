@@ -27,6 +27,7 @@ class MainActivity : ComponentActivity() {
     private val mediaHandler = Handler(Looper.getMainLooper())
     private val refreshMedia = Runnable { if (observingMedia) model.refresh() }
     private var observingMedia = false
+    private var activityVisible = false
     private val mediaObserver = object : ContentObserver(mediaHandler) {
         override fun onChange(selfChange: Boolean) {
             if (!observingMedia) return
@@ -36,7 +37,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun observeMedia() {
-        if (observingMedia || !canReadAudio()) return
+        if (!activityVisible || observingMedia || !canReadAudio()) return
         try {
             contentResolver.registerContentObserver(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, true, mediaObserver)
             observingMedia = true
@@ -72,10 +73,12 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
+        activityVisible = true
         model.playback.setVisible(true)
     }
 
     override fun onStop() {
+        activityVisible = false
         if (observingMedia) {
             contentResolver.unregisterContentObserver(mediaObserver)
             observingMedia = false
