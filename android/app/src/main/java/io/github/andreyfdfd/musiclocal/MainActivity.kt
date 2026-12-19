@@ -2,6 +2,10 @@ package io.github.andreyfdfd.musiclocal
 
 import android.content.Intent
 import android.content.ActivityNotFoundException
+import android.database.ContentObserver
+import android.os.Handler
+import android.os.Looper
+import android.provider.MediaStore
 import android.os.Build
 import android.net.Uri
 import android.os.Bundle
@@ -14,13 +18,37 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import io.github.andreyfdfd.musiclocal.library.LibraryViewModel
 import io.github.andreyfdfd.musiclocal.library.audioPermission
+import io.github.andreyfdfd.musiclocal.library.canReadAudio
 import io.github.andreyfdfd.musiclocal.ui.LunarFlowTheme
 import io.github.andreyfdfd.musiclocal.ui.MusicHome
 
 class MainActivity : ComponentActivity() {
     private val model by viewModels<LibraryViewModel>()
+    private val mediaHandler = Handler(Looper.getMainLooper())
+    private val refreshMedia = Runnable { model.refresh() }
+    private var observingMedia = false
+    private val mediaObserver = object : ContentObserver(mediaHandler) {
+        override fun onChange(selfChange: Boolean) {
+            mediaHandler.removeCallbacks(refreshMedia)
+            mediaHandler.postDelayed(refreshMedia, 1200L)
+        }
+    }
+
+    private fun observeMedia() {
+        if (observingMedia || !canReadAudio()) return
+        try {
+            contentResolver.registerContentObserver(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, true, mediaObserver)
+            observingMedia = true
+        } catch (_: SecurityException) {
+            // Permission may have changed between the check and registration.
+        }
+    }
+
     private val requestAudio = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) model.playback.requestRestore()
+        if (granted) {
+            model.playback.requestRestore()
+            observeMedia()
+        }
         model.refresh()
     }
 
@@ -36,6 +64,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        observeMedia()
         model.playback.connect()
         model.refresh()
     }
@@ -46,6 +75,11 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onStop() {
+        if (observingMedia) {
+            contentResolver.unregisterContentObserver(mediaObserver)
+            observingMedia = false
+        }
+        mediaHandler.removeCallbacks(refreshMedia)
         model.playback.setVisible(false)
         super.onStop()
     }
