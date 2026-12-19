@@ -25,10 +25,11 @@ import io.github.andreyfdfd.musiclocal.ui.MusicHome
 class MainActivity : ComponentActivity() {
     private val model by viewModels<LibraryViewModel>()
     private val mediaHandler = Handler(Looper.getMainLooper())
-    private val refreshMedia = Runnable { model.refresh() }
+    private val refreshMedia = Runnable { if (observingMedia) model.refresh() }
     private var observingMedia = false
     private val mediaObserver = object : ContentObserver(mediaHandler) {
         override fun onChange(selfChange: Boolean) {
+            if (!observingMedia) return
             mediaHandler.removeCallbacks(refreshMedia)
             mediaHandler.postDelayed(refreshMedia, 1200L)
         }
