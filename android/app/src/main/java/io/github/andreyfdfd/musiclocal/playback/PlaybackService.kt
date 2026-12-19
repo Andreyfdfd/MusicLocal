@@ -119,7 +119,10 @@ class PlaybackService : MediaSessionService() {
         override fun onPlayerError(error: PlaybackException) {
             val failed = player.currentMediaItem ?: return
             if (mix == null) return
-            failedUris += failed.mediaId
+            if (!failedUris.add(failed.mediaId)) {
+                player.pause()
+                return
+            }
             scope.launch {
                 yield()
                 if (player.currentMediaItem != failed || player.playerError != error) return@launch
