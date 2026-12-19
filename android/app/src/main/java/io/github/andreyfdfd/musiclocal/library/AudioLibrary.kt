@@ -127,8 +127,12 @@ internal class AudioLibrary(
             Triple(indexed, volumes, excluded)
         }
         checkPermission()
+        val indexedUris = indexed.mapTo(hashSetOf(), LocalTrack::contentUri)
+        val missing = dao.snapshot().filter {
+            it.volumeName in volumes && it.contentUri !in indexedUris
+        }.map { it.contentUri }
         val changes = dao.reconcile(indexed, volumes, excluded)
-        scanExclusions.value = excluded
+        scanExclusions.value = excluded + missing
         Log.i("MusicLocal", "Index: ${indexed.size} scanned, $changes, ${SystemClock.elapsedRealtime() - start} ms")
     }
 
