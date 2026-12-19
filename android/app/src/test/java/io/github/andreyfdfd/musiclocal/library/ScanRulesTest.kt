@@ -59,4 +59,16 @@ class ScanRulesTest {
             assertTrue(path, ScanRules(musicFolders = setOf(directory)).includes(directory, false))
         }
     }
+
+    @org.junit.Test
+    fun timestampRecordingNamesAreExcludedWithoutBlockingOrdinaryMusic() {
+        val rules = ScanRules()
+        val folder = "external_primary:download"
+        org.junit.Assert.assertFalse(rules.includes(folder, false, 120000L, "Record_2025-12-04.mp3"))
+        org.junit.Assert.assertFalse(rules.includes(folder, false, 120000L, "ScreenRecord_20261219.mp3"))
+        org.junit.Assert.assertFalse(rules.includes(folder, false, 120000L, "Voice_Record_2026-12-19.mp3"))
+        org.junit.Assert.assertTrue(rules.includes(folder, false, 120000L, "Record of Memories.mp3"))
+        org.junit.Assert.assertTrue(rules.copy(smart = false).includes(folder, false, 120000L, "Record_2025-12-04.mp3"))
+        org.junit.Assert.assertTrue(rules.copy(musicFolders = setOf(folder)).includes(folder, false, 120000L, "Record_2025-12-04.mp3"))
+    }
 }
