@@ -6,9 +6,11 @@ internal data class ScanRules(
     val smart: Boolean = true,
     val musicFolders: Set<String> = emptySet(),
     val excludedFolders: Set<String> = emptySet(),
+    val minimumSeconds: Int = 0,
 ) {
-    fun includes(folder: String?, systemSound: Boolean): Boolean {
+    fun includes(folder: String?, systemSound: Boolean, durationMs: Long? = null): Boolean {
         if (excludedFolders.any { folder.isWithin(it) }) return false
+        if (minimumSeconds > 0 && durationMs != null && durationMs > 0 && durationMs < minimumSeconds * 1000L) return false
         if (!smart) return true
         if (musicFolders.any { folder.isWithin(it) }) return true
         if (musicFolders.isNotEmpty() || systemSound) return false
