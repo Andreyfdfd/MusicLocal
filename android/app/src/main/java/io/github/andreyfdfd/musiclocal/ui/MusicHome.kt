@@ -116,7 +116,7 @@ internal fun MusicHome(
             Destination.Settings -> Unit
         }
     }
-    LaunchedEffect(options) {
+    LaunchedEffect(options != null) {
         val settings = options ?: return@LaunchedEffect
         if (!initializedSection) {
             initializedSection = true
@@ -231,7 +231,7 @@ internal fun MusicHome(
                                         }
                                     }
                                 }
-                                if (destination == Destination.Home && isSection && recent.isNotEmpty()) {
+                                if (destination == Destination.Home && isSection && !denied && recent.isNotEmpty()) {
                                     item(key = "recent-header") { GroupHeading(R.string.recently_played) }
                                     items(recent, key = { "recent:${it.key}" }) { track ->
                                         TrackRow(
