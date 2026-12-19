@@ -67,6 +67,9 @@ internal class ProfileTransfer(
             val dashedId = listOf(0..7, 8..11, 12..15, 16..19, 20..31)
                 .joinToString("-") { session.id.substring(it) }
             val current = history.find(session.id) ?: history.find(dashedId)
+            require(current == null || current.mediaId == session.track.mediaId) {
+                "Conflicting listening session identity"
+            }
             val end = session.endedAt?.let { (it * 1000).roundToLong() }
             val merged = if (current == null) {
                 ListeningSession(
