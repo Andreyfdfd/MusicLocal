@@ -158,8 +158,16 @@ class PlaybackService : MediaSessionService() {
         player.addListener(listener)
         scope.launch {
             app.library.exclusions.collect { excluded ->
-                if (excluded.isNotEmpty()) for (index in player.mediaItemCount - 1 downTo 0) {
-                    if (player.getMediaItemAt(index).mediaId in excluded) player.removeMediaItem(index)
+                if (excluded.isNotEmpty()) {
+                    for (index in player.mediaItemCount - 1 downTo 0) {
+                        if (player.getMediaItemAt(index).mediaId !in excluded) continue
+                        val active = mix
+                        val boundary = active?.nextCycleStart
+                        if (active != null && boundary != null && index < boundary) {
+                            mix = active.copy(nextCycleStart = (boundary - 1).takeIf { it > 0 })
+                        }
+                        player.removeMediaItem(index)
+                    }
                 }
             }
         }
