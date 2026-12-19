@@ -134,6 +134,14 @@ internal fun LunarSettings(
             TextButton(onClick = { folderDialog = "excluded" }) {
                 Text(stringResource(R.string.scan_excluded_folders, rules.excludedFolders.size))
             }
+            Text(stringResource(R.string.scan_min_duration))
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                for (seconds in listOf(0, 15, 30, 60, 120)) {
+                    FilterChip(selected = rules.minimumSeconds == seconds,
+                        onClick = { model.setScanRules(rules.copy(minimumSeconds = seconds)) },
+                        label = { Text(if (seconds == 0) stringResource(R.string.scan_duration_off) else seconds.toString()) })
+                }
+            }
             folderDialog?.let { choice ->
                 val music = choice == "music"
                 FolderPicker(
