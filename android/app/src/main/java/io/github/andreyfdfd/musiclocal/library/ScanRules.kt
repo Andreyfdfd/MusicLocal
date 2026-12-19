@@ -8,12 +8,13 @@ internal data class ScanRules(
     val excludedFolders: Set<String> = emptySet(),
     val minimumSeconds: Int = 0,
 ) {
-    fun includes(folder: String?, systemSound: Boolean, durationMs: Long? = null): Boolean {
+    fun includes(folder: String?, systemSound: Boolean, durationMs: Long? = null, displayName: String? = null): Boolean {
         if (excludedFolders.any { folder.isWithin(it) }) return false
         if (minimumSeconds > 0 && durationMs != null && durationMs > 0 && durationMs < minimumSeconds * 1000L) return false
         if (!smart) return true
         if (musicFolders.any { folder.isWithin(it) }) return true
         if (musicFolders.isNotEmpty() || systemSound) return false
+        if (displayName != null && recordingName.containsMatchIn(displayName)) return false
         val parts = folder.orEmpty().substringAfter(':').split('/')
         return parts.none { part -> part.replace(separators, "") in nonMusic } &&
             parts.zipWithNext().none { (first, second) ->
@@ -25,6 +26,7 @@ internal data class ScanRules(
         this != null && (this == parent || startsWith("$parent/"))
 
     companion object {
+        private val recordingName = Regex("""^(?:record|recording|screen[_ -]?record(?:ing)?|voice[_ -]?record(?:ing)?)[_ -]+\d{4}[-_.]?\d{2}[-_.]?\d{2}(?:[^\p{L}]|$)""", RegexOption.IGNORE_CASE)
         private val separators = Regex("[^\\p{L}\\p{N}]")
         private val nonMusic = setOf(
             "call", "calls", "callrecord", "callrecords", "callrecording", "callrecordings",
