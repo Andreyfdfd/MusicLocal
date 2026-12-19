@@ -9,6 +9,7 @@ import io.github.andreyfdfd.musiclocal.storage.LibraryDatabase
 import io.github.andreyfdfd.musiclocal.storage.ListeningSession
 import io.github.andreyfdfd.musiclocal.storage.Playlist
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.io.IOException
@@ -18,13 +19,16 @@ internal class ProfileTransfer(
     private val database: LibraryDatabase,
     private val resolver: ContentResolver,
 ) {
+    private val maxProfileBytes = 16 * 1024 * 1024
+
     suspend fun import(uri: Uri, missingTrack: String) = withContext(Dispatchers.IO) {
         val json = resolver.openInputStream(uri)?.use { input ->
             val output = ByteArrayOutputStream()
             val block = ByteArray(8192)
             var size = input.read(block)
             while (size != -1) {
-                if (output.size() + size > 16 * 1024 * 1024) throw IOException("Profile exceeds the size limit")
+                ensureActive()
+                if (output.size() + size > maxProfileBytes) throw IOException("Profile exceeds the size limit")
                 output.write(block, 0, size)
                 size = input.read(block)
             }
@@ -35,8 +39,12 @@ internal class ProfileTransfer(
 
     suspend fun export(uri: Uri, unknownArtist: String, unknownAlbum: String) = withContext(Dispatchers.IO) {
         val json = ProfileReader.write(snapshot(unknownArtist, unknownAlbum))
+        val bytes = json.toByteArray(Charsets.UTF_8)
+        if (bytes.size > maxProfileBytes) throw IOException("Profile exceeds the import size limit")
+        ProfileReader.read(json)
+        ensureActive()
         val output = resolver.openOutputStream(uri, "wt") ?: throw IOException("Profile destination is unavailable")
-        output.bufferedWriter(Charsets.UTF_8).use { it.write(json) }
+        output.use { it.write(bytes) }
     }
 
     internal suspend fun merge(profile: PortableProfile, missingTrack: String) = database.withTransaction {
