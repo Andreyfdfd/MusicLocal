@@ -30,6 +30,8 @@ internal data class ScanRules(
             "record", "recorder", "recordings", "recording", "soundrecord",
             "soundrecorder", "soundrecordings", "voicerecord", "voicerecorder",
             "voicerecordings", "voice", "voicenotes", "voicemessages", "telegramaudio",
+            "telegramvoicenotes", "telegramvoice", "whatsappvoice",
+            "записидиктофона", "аудиозаписидиктофона",
             "whatsappvoicenotes", "whatsappaudio", "tgaudio", "sent", "cache", "audiocache",
             "ringtones", "ringtone", "alarms", "alarm", "notifications", "notification",
             "systemsounds", "ui", "записизвонков", "диктофон", "голосовыесообщения",
