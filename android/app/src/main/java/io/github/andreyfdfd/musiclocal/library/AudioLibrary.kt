@@ -244,7 +244,7 @@ internal class AudioLibrary(
         else emptySet()
 
     suspend fun queueExclusions(rules: ScanRules): Set<String> = withContext(Dispatchers.IO) {
-        if (!rules.smart && rules.excludedFolders.isEmpty()) return@withContext emptySet()
+        if (!rules.smart && rules.excludedFolders.isEmpty() && rules.minimumSeconds == 0) return@withContext emptySet()
         checkPermission()
         buildSet { readMediaStore(rules, mutableSetOf(), this, metadata = false) }
     }
@@ -254,13 +254,13 @@ internal class AudioLibrary(
         rules: ScanRules, folders: MutableSet<String>, excluded: MutableSet<String>, metadata: Boolean = true,
     ): List<LocalTrack> {
         val projection = mutableListOf(
-            Media._ID, Media.IS_RINGTONE, Media.IS_ALARM, Media.IS_NOTIFICATION,
+            Media._ID, Media.DURATION, Media.IS_RINGTONE, Media.IS_ALARM, Media.IS_NOTIFICATION,
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) Media.RELATIVE_PATH else Media.DATA,
         )
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) projection += Media.VOLUME_NAME
         if (metadata) projection += listOf(
             Media.TITLE, Media.ARTIST, Media.DISPLAY_NAME, Media.SIZE, Media.DATE_MODIFIED,
-            Media.ALBUM, Media.TRACK, Media.DURATION, Media.YEAR,
+            Media.ALBUM, Media.TRACK, Media.YEAR,
         )
         if (metadata && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             projection += listOf(Media.GENERATION_MODIFIED, Media.ALBUM_ARTIST, Media.GENRE)
@@ -304,7 +304,7 @@ internal class AudioLibrary(
                     val uri = ContentUris.withAppendedId(collection, it.getLong(idColumn))
                     val folder = scanFolder(volume, it.tag(relative), it.tag(absolute))
                     folder?.let(folders::add)
-                    if (!rules.includes(folder, soundFlags.any { flag -> it.nonNegativeLong(flag) == 1L })) {
+                    if (!rules.includes(folder, soundFlags.any { flag -> it.nonNegativeLong(flag) == 1L }, it.nonNegativeLong(durationColumn))) {
                         excluded += uri.toString()
                         continue
                     }
