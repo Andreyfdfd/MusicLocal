@@ -254,12 +254,12 @@ internal class AudioLibrary(
         rules: ScanRules, folders: MutableSet<String>, excluded: MutableSet<String>, metadata: Boolean = true,
     ): List<LocalTrack> {
         val projection = mutableListOf(
-            Media._ID, Media.DURATION, Media.IS_RINGTONE, Media.IS_ALARM, Media.IS_NOTIFICATION,
+            Media._ID, Media.DISPLAY_NAME, Media.DURATION, Media.IS_RINGTONE, Media.IS_ALARM, Media.IS_NOTIFICATION,
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) Media.RELATIVE_PATH else Media.DATA,
         )
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) projection += Media.VOLUME_NAME
         if (metadata) projection += listOf(
-            Media.TITLE, Media.ARTIST, Media.DISPLAY_NAME, Media.SIZE, Media.DATE_MODIFIED,
+            Media.TITLE, Media.ARTIST, Media.SIZE, Media.DATE_MODIFIED,
             Media.ALBUM, Media.TRACK, Media.YEAR,
         )
         if (metadata && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -304,7 +304,7 @@ internal class AudioLibrary(
                     val uri = ContentUris.withAppendedId(collection, it.getLong(idColumn))
                     val folder = scanFolder(volume, it.tag(relative), it.tag(absolute))
                     folder?.let(folders::add)
-                    if (!rules.includes(folder, soundFlags.any { flag -> it.nonNegativeLong(flag) == 1L }, it.nonNegativeLong(durationColumn))) {
+                    if (!rules.includes(folder, soundFlags.any { flag -> it.nonNegativeLong(flag) == 1L }, it.nonNegativeLong(durationColumn), it.tag(nameColumn))) {
                         excluded += uri.toString()
                         continue
                     }
