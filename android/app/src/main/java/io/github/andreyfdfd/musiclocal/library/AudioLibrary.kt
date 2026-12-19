@@ -40,6 +40,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.IOException
 import java.util.UUID
+import kotlin.coroutines.coroutineContext
 
 internal val audioPermission: String
     get() = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -94,7 +95,7 @@ internal class AudioLibrary(
             val volumes = mountedVolumes()
             val excluded = mutableSetOf<String>()
             val folders = mutableSetOf<String>()
-            val indexed = readMediaStore(rules, folders, excluded).map { track ->
+            val indexed = readMediaStore(rules, folders, excluded).mapNotNull { track ->
                 ensureActive()
                 val cached = previous[track.contentUri]?.takeIf {
                     track.sizeBytes != null &&
@@ -109,7 +110,14 @@ internal class AudioLibrary(
                         checkPermission()
                         null
                     }
-                    AudioIdentity.Unreadable -> null
+                    AudioIdentity.Unreadable -> {
+                        checkPermission()
+                        if (!resolver.canOpenAudio(track.contentUri.toUri())) {
+                            excluded += track.contentUri
+                            return@mapNotNull null
+                        }
+                        null
+                    }
                 }
                 val metadata = if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
                     if (cached?.legacyTagsRead == true) {
@@ -250,13 +258,16 @@ internal class AudioLibrary(
     suspend fun queueExclusions(rules: ScanRules): Set<String> = withContext(Dispatchers.IO) {
         if (!rules.smart && rules.excludedFolders.isEmpty() && rules.minimumSeconds == 0 && rules.excludedUris.isEmpty()) return@withContext emptySet()
         checkPermission()
-        buildSet { readMediaStore(rules, mutableSetOf(), this, metadata = false) }
+        val excluded = mutableSetOf<String>()
+        readMediaStore(rules, mutableSetOf(), excluded, metadata = false)
+        excluded
     }
 
     @Suppress("DEPRECATION")
-    private fun readMediaStore(
+    private suspend fun readMediaStore(
         rules: ScanRules, folders: MutableSet<String>, excluded: MutableSet<String>, metadata: Boolean = true,
     ): List<LocalTrack> {
+        val scanContext = coroutineContext
         val projection = mutableListOf(
             Media._ID, Media.DISPLAY_NAME, Media.DURATION, Media.IS_RINGTONE, Media.IS_ALARM, Media.IS_NOTIFICATION,
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) Media.RELATIVE_PATH else Media.DATA,
@@ -303,6 +314,7 @@ internal class AudioLibrary(
             val soundFlags = listOf(Media.IS_RINGTONE, Media.IS_ALARM, Media.IS_NOTIFICATION).map(it::getColumnIndex)
             buildList {
                 while (it.moveToNext()) {
+                    scanContext.ensureActive()
                     val volume = if (volumeColumn >= 0) it.getString(volumeColumn) else null
                     val collection = volume?.let(Media::getContentUri) ?: Media.EXTERNAL_CONTENT_URI
                     val uri = ContentUris.withAppendedId(collection, it.getLong(idColumn))
