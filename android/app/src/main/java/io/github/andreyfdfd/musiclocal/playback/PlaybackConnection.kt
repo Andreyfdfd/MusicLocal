@@ -138,11 +138,15 @@ internal class PlaybackConnection(private val context: Context, private val scop
     }
 
     fun previous() {
-        if (mutableState.value.hasPrevious) controller?.seekToPreviousMediaItem()
+        val player = controller?.takeIf { mutableState.value.hasPrevious } ?: return
+        player.seekToPreviousMediaItem()
+        if (player.playbackState == Player.STATE_IDLE && player.isCommandAvailable(Player.COMMAND_PREPARE)) player.prepare()
     }
 
     fun next() {
-        if (mutableState.value.hasNext) controller?.seekToNextMediaItem()
+        val player = controller?.takeIf { mutableState.value.hasNext } ?: return
+        player.seekToNextMediaItem()
+        if (player.playbackState == Player.STATE_IDLE && player.isCommandAvailable(Player.COMMAND_PREPARE)) player.prepare()
     }
 
     fun seek(positionMs: Long) {
