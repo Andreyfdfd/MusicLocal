@@ -228,4 +228,6 @@
     <string name="updates_download_apk">Download APK in browser</string>
     <string name="scan_min_duration">Minimum audio duration (seconds)</string>
     <string name="scan_duration_off">Off</string>
+    <string name="scan_exclude_track">Exclude from library</string>
+    <string name="scan_restore_tracks">Restore excluded tracks (%1$d)</string>
 </resources>
