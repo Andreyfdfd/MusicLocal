@@ -23,7 +23,16 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
+    buildTypes {
+        getByName("debug") {
+            applicationIdSuffix = ".candidate"
+            versionNameSuffix = "-test"
+            resValue("string", "app_name", "Music Local Test")
+        }
+    }
+
     buildFeatures {
+        resValues = true
         compose = true
         buildConfig = true
     }
