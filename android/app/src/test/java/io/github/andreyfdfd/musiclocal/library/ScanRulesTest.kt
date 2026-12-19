@@ -71,4 +71,17 @@ class ScanRulesTest {
         org.junit.Assert.assertTrue(rules.copy(smart = false).includes(folder, false, 120000L, "Record_2025-12-04.mp3"))
         org.junit.Assert.assertTrue(rules.copy(musicFolders = setOf(folder)).includes(folder, false, 120000L, "Record_2025-12-04.mp3"))
     }
+
+    @Test fun vkVideoFoldersAreExcludedButMusicIsPreserved() {
+        val rules = ScanRules()
+        for (path in listOf("VK/Video", "VK Video/Extracted Audio", "Android/media/com.vkontakte.android/VideoAudio", "VK/Temp")) {
+            assertFalse(path, rules.includes(folder(path), false))
+        }
+        for (path in listOf("VK/Music", "Download/VKontakte", "Music/VK", "Music/Video Game Soundtracks")) {
+            assertTrue(path, rules.includes(folder(path), false))
+        }
+        val explicit = checkNotNull(folder("VK/Video"))
+        assertTrue(rules.copy(musicFolders = setOf(explicit)).includes(explicit, false))
+        assertTrue(rules.copy(smart = false).includes(explicit, false))
+    }
 }
