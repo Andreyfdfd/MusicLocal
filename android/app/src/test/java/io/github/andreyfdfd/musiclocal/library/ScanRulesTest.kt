@@ -40,4 +40,23 @@ class ScanRulesTest {
         assertTrue(rules.copy(smart = false).includes(folder("Voice Recorder"), false))
         assertFalse(rules.copy(smart = false).includes(folder("Music/Hidden"), false))
     }
+    @Test fun durationFilterPreservesUnknownAndBoundaryValues() {
+        val rules = ScanRules(minimumSeconds = 30)
+        val music = folder("Music")
+        assertFalse(rules.includes(music, false, 29_999L))
+        assertTrue(rules.includes(music, false, 30_000L))
+        assertTrue(rules.includes(music, false, 30_001L))
+        assertTrue(rules.includes(music, false, null))
+        assertTrue(rules.includes(music, false, 0L))
+        assertTrue(ScanRules().includes(music, false, 1_000L))
+        assertFalse(rules.copy(smart = false).includes(music, false, 10_000L))
+    }
+
+    @Test fun newRecorderAliasesRespectExplicitMusicFolders() {
+        for (path in listOf("Telegram/Telegram Voice Notes", "WhatsApp/WhatsApp Voice", "Записи диктофона")) {
+            val directory = checkNotNull(folder(path))
+            assertFalse(path, ScanRules().includes(directory, false))
+            assertTrue(path, ScanRules(musicFolders = setOf(directory)).includes(directory, false))
+        }
+    }
 }
