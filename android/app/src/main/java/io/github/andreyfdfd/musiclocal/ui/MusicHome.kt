@@ -241,6 +241,7 @@ internal fun MusicHome(
                                             onPlay = { model.playRecent(track) },
                                             onFavorite = { model.toggleFavorite(track) },
                                             onAdd = { model.showDialog(PlaylistDialog.Pick(track)) },
+            onExclude = track.contentUri?.let { { model.excludeTrack(track) } },
                                             onRemove = null, onMoveUp = null, onMoveDown = null,
                                         )
                                     }
@@ -460,6 +461,7 @@ private fun LazyListScope.BrowseRows(
             onPlay = { focus.clearFocus(); model.preferences.rememberSearch(request.query); model.play(track) },
             onFavorite = { model.toggleFavorite(track) },
             onAdd = { model.showDialog(PlaylistDialog.Pick(track)) },
+            onExclude = track.contentUri?.let { { model.excludeTrack(track) } },
             onRemove = playlist?.let { { model.removeFromPlaylist(it.id, track) } },
             onMoveUp = playlist?.takeIf { index > 0 }?.let { { model.moveInPlaylist(it.id, track, true) } },
             onMoveDown = playlist?.takeIf { index < content.tracks.lastIndex }?.let { { model.moveInPlaylist(it.id, track, false) } },
