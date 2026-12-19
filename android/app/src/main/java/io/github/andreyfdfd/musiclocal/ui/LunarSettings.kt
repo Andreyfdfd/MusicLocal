@@ -134,6 +134,9 @@ internal fun LunarSettings(
             TextButton(onClick = { folderDialog = "excluded" }) {
                 Text(stringResource(R.string.scan_excluded_folders, rules.excludedFolders.size))
             }
+            if (rules.excludedUris.isNotEmpty()) TextButton(
+                onClick = { model.setScanRules(rules.copy(excludedUris = emptySet())) },
+            ) { Text(stringResource(R.string.scan_restore_tracks, rules.excludedUris.size)) }
             Text(stringResource(R.string.scan_min_duration))
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 for (seconds in listOf(0, 15, 30, 60, 120)) {
