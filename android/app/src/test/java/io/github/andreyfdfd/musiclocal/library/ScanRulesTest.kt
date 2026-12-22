@@ -52,11 +52,11 @@ class ScanRulesTest {
         assertFalse(rules.copy(smart = false).includes(music, false, 10_000L))
     }
 
-    @Test fun newRecorderAliasesRespectExplicitMusicFolders() {
+    @Test fun messengerVoiceFoldersRemainExcludedInSelectedSources() {
         for (path in listOf("Telegram/Telegram Voice Notes", "WhatsApp/WhatsApp Voice", "Записи диктофона")) {
             val directory = checkNotNull(folder(path))
             assertFalse(path, ScanRules().includes(directory, false))
-            assertTrue(path, ScanRules(musicFolders = setOf(directory)).includes(directory, false))
+            assertEquals(path, path == "Записи диктофона", ScanRules(musicFolders = setOf(directory)).includes(directory, false))
         }
     }
 
@@ -69,7 +69,7 @@ class ScanRulesTest {
         org.junit.Assert.assertFalse(rules.includes(folder, false, 120000L, "Voice_Record_2026-12-19.mp3"))
         org.junit.Assert.assertTrue(rules.includes(folder, false, 120000L, "Record of Memories.mp3"))
         org.junit.Assert.assertTrue(rules.copy(smart = false).includes(folder, false, 120000L, "Record_2025-12-04.mp3"))
-        org.junit.Assert.assertTrue(rules.copy(musicFolders = setOf(folder)).includes(folder, false, 120000L, "Record_2025-12-04.mp3"))
+        org.junit.Assert.assertFalse(rules.copy(musicFolders = setOf(folder)).includes(folder, false, 120000L, "Record_2025-12-04.mp3"))
     }
 
     @Test fun vkVideoFoldersAreExcludedButMusicIsPreserved() {
@@ -81,7 +81,7 @@ class ScanRulesTest {
             assertTrue(path, rules.includes(folder(path), false))
         }
         val explicit = checkNotNull(folder("VK/Video"))
-        assertTrue(rules.copy(musicFolders = setOf(explicit)).includes(explicit, false))
+        assertFalse(rules.copy(musicFolders = setOf(explicit)).includes(explicit, false))
         assertTrue(rules.copy(smart = false).includes(explicit, false))
     }
     @Test fun messengerVoiceHeuristicsPreserveDownloadedMusic() {
@@ -94,5 +94,12 @@ class ScanRulesTest {
         assertTrue(rules.includes(folder("Telegram/Telegram Audio"), false, 180000L, "Song.mp3", "audio/mpeg"))
         assertTrue(rules.includes(folder("Music"), false, 12000L, "12345.ogg", "audio/ogg"))
         assertTrue(rules.copy(smart = false).includes(ayu, false, 12000L, "12345.ogg", "audio/ogg"))
+    }
+    @Test fun selectedMessengerParentDoesNotBypassSmartFilters() {
+        val rules = ScanRules(musicFolders = setOf(checkNotNull(folder("Download"))))
+        assertFalse(rules.includes(folder("Download/AyuGram"), false, 12000L, "12345.ogg", "audio/ogg"))
+        assertFalse(rules.includes(folder("Download/VK/VideoAudio"), false))
+        assertTrue(rules.includes(folder("Download/AyuGram"), false, 180000L, "Song.mp3", "audio/mpeg"))
+        assertTrue(rules.includes(folder("Download/VK/Music"), false))
     }
 }
