@@ -96,7 +96,7 @@ Mini-player to listening view: preserve track identity, artwork aspect, playback
 Open/close at 25/50/75% progress; repeated reverse; drag cancel; change track mid-transition; source removed/recycled/offscreen; resize/DPI/rotation; keyboard back and focus restoration; reduced motion; slow artwork load; background/resume; simultaneous audio playback. Check no jumps at retarget, duplicated artwork, stale navigation, invisible input blockers, stretched text or audio interruption. Record frame timing and before/after video. Proposed geometry tolerance at endpoints <=1 logical pixel where layout allows; no hardcoded absolute screen coordinates. No runtime tests performed. Next: materials, blur and layering.
 
 
-## Stage 4 — spatial continuity and transitions (2026-12-22)
+### Stage 4 supplementary transition taxonomy and acceptance details
 Primary source inspected: WWDC24 Enhance your UI animations and transitions, https://developer.apple.com/videos/play/wwdc2024/10145/ (sections 1:34–8:10 and 11:20 onward). Apple demonstrates interactive zoom, stable model identifiers for reusable source cells, current destination context on return, minimal temporary state and continuous velocity. UIKit's specific lifecycle callback sequence is platform-specific and must not be copied as a universal state machine.
 
 ### Lunar transition contract (proposed)
@@ -157,3 +157,6 @@ Grab offset: element position = pointer position minus initial local grab offset
 ### Lunar skill requirements
 Own concise instructions with name/description metadata, scope, task routing, mandatory invariants, evidence requirements, links to relevant research sections and platform-specific references. Do not duplicate entire audit into every skill. Preserve current project architecture, brand and user-authorized scope. Distinguish source fact, Lunar proposal and measured result. No automatic external network access, package install, telemetry, upload, destructive operations or third-party scripts. Review provenance/license before copying any external content; write original instructions. Pin reviewed revisions if adopting dependencies later. Test explicit and automatic discovery in installed Codex version only with permission; compare token cost and quality on representative tasks. No claim of savings or security certification yet.
 Next: consolidate duplicate stage 4, author own modular skill set and index, keep deployment/installation separate.
+
+## Stage 8 — Lunar Skills 0.1
+Seven original draft skills are stored under docs/lunar-flow/skills/<name>/SKILL.md. This is a staging location, not automatic Codex installation. Each skill loads relevant sections of this audit and existing design-system.md only as needed. Numerical targets remain provisional. Validate discovery, actual application behavior and token overhead before promotion to a shared ecosystem repository or active agent skill directory. No external scripts or dependencies required. Stage 4 supplementary material retained; no research deleted.
