@@ -13,8 +13,9 @@ internal data class ScanRules(
         if (excludedFolders.any { folder.isWithin(it) }) return false
         if (minimumSeconds > 0 && durationMs != null && durationMs > 0 && durationMs < minimumSeconds * 1000L) return false
         if (!smart) return true
-        if (musicFolders.any { folder.isWithin(it) }) return true
-        if (musicFolders.isNotEmpty() || systemSound) return false
+        val selected = musicFolders.any { folder.isWithin(it) }
+        if (musicFolders.isNotEmpty() && !selected) return false
+        if (systemSound && !selected) return false
         if (displayName != null && recordingName.containsMatchIn(displayName)) return false
         val parts = folder.orEmpty().substringAfter(':').split('/')
         val normalizedParts = parts.map { it.replace(separators, "") }
@@ -24,6 +25,7 @@ internal data class ScanRules(
         if (messenger && voiceFormat && displayName?.substringBeforeLast('.')?.matches(voiceFileName) == true) return false
         val vkSource = normalizedParts.any { it in vkSources }
         if (vkSource && normalizedParts.any { it in vkNonMusic }) return false
+        if (selected && !messenger && !vkSource) return true
         return parts.none { part -> part.replace(separators, "") in nonMusic } &&
             parts.zipWithNext().none { (first, second) ->
                 first == "android" && second in setOf("data", "obb")
