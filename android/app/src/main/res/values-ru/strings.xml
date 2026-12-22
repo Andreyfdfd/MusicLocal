@@ -232,4 +232,12 @@
     <string name="scan_duration_off">Без ограничения</string>
     <string name="scan_exclude_track">Исключить из медиатеки</string>
     <string name="scan_restore_tracks">Восстановить исключённые файлы (%1$d)</string>
+    <string name="file_location">Расположение файла</string>
+    <string name="file_open_folder">Открыть папку</string>
+    <string name="file_path_copied">Папка недоступна. Путь к файлу скопирован.</string>
+    <string name="file_delete">Удалить с устройства</string>
+    <string name="file_delete_warning">Файл будет удалён с устройства. Android запросит подтверждение.</string>
+    <string name="file_continue">Продолжить</string>
+    <string name="file_delete_error">Не удалось запросить удаление</string>
+    <string name="scan_finished_counts">Сканирование завершено: добавлено %1$d, обновлено %2$d, удалено %3$d, недоступно %4$d</string>
 </resources>

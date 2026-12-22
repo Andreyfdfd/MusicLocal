@@ -150,6 +150,7 @@ internal class AudioLibrary(
         val changes = dao.reconcile(indexed, volumes, excluded.first)
         scanExclusions.value = excluded.first + excluded.second
         Log.i("MusicLocal", "Index: ${indexed.size} scanned, $changes, ${SystemClock.elapsedRealtime() - start} ms")
+        changes
     }
 
     val recent = history.recent(5)
@@ -264,7 +265,7 @@ internal class AudioLibrary(
         else setOf(MediaStore.VOLUME_EXTERNAL)
 
     suspend fun queueExclusions(rules: ScanRules): Set<String> = withContext(Dispatchers.IO) {
-        if (!rules.smart && rules.excludedFolders.isEmpty() && rules.minimumSeconds == 0 && rules.excludedUris.isEmpty()) return@withContext emptySet()
+        if (!rules.smart && rules.musicFolders.isEmpty() && rules.excludedFolders.isEmpty() && rules.minimumSeconds == 0 && rules.excludedUris.isEmpty()) return@withContext emptySet()
         checkPermission()
         val excluded = mutableSetOf<String>()
         readMediaStore(rules, mutableSetOf(), excluded, metadata = false)

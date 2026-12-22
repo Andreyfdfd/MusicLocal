@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
@@ -218,13 +219,13 @@ internal fun MusicHome(
                             LazyColumn(
                                 modifier = Modifier.fillMaxSize(),
                                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp),
-                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
                                 if (destination == Destination.Home && isSection) {
                                     item(key = "lunar-mix", contentType = "hero") {
                                         LunarMixCard(model, enabled = !denied, options = if (recapOpen) options?.copy(motion = MotionMode.Off) else options)
-                                        FlowRow {
-                                            TextButton(onClick = { navigate(Destination.Collection) }) {
+                                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            Button(onClick = { navigate(Destination.Collection) }) {
                                                 Text(stringResource(R.string.browse_collection))
                                             }
                                             TextButton(onClick = { recapOpen = true }) { Text(stringResource(R.string.recap)) }
@@ -243,6 +244,7 @@ internal fun MusicHome(
                                             onAdd = { model.showDialog(PlaylistDialog.Pick(track)) },
             onExclude = track.contentUri?.let { { model.excludeTrack(track) } },
                                             onRemove = null, onMoveUp = null, onMoveDown = null,
+                                            onFilesChanged = model::refresh,
                                         )
                                     }
                                 }
@@ -371,13 +373,37 @@ private fun LibraryHeader(
             }
             if (request.canSort()) SortMenu(request.sort, model::sort)
             if (page is LibraryPage.Section && status != LibraryStatus.PermissionRequired) {
-                GlyphButton(Glyph.Refresh, stringResource(R.string.refresh), model::refresh)
+                val scanning by model.scanning.collectAsStateWithLifecycle()
+                if (scanning) {
+                    androidx.compose.material3.CircularProgressIndicator(modifier = Modifier.padding(12.dp).then(Modifier.size(24.dp)), strokeWidth = 2.dp)
+                } else {
+                    GlyphButton(Glyph.Refresh, stringResource(R.string.refresh), model::refreshManually)
+                }
             }
         }
         if (page is LibraryPage.Section) {
             if (showSearch) SearchField(request.query, onSearch) { model.preferences.rememberSearch(request.query) }
             if (showSections && !wide) SectionChips(request.section, onSelect)
-        } else if (page is LibraryPage.Group && page.group.subtitle != null) {
+        }
+        if (content != null && (!showSearch || request.searching)) {
+            val counts = listOf(
+                R.string.all_tracks to content.tracks.size,
+                R.string.albums to content.albums.size,
+                R.string.artists to content.artists.size,
+                R.string.genres to content.genres.size,
+                R.string.playlists to content.playlists.size,
+            ).filter { it.second > 0 }
+            if (counts.isNotEmpty()) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(vertical = 6.dp)) {
+                    counts.forEach { (label, count) ->
+                        Surface(shape = RoundedCornerShape(12.dp), color = LunarFlow.selectedSurface) {
+                            Text("${stringResource(label)} · $count", modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp), style = MaterialTheme.typography.labelMedium, color = LunarFlow.muted)
+                        }
+                    }
+                }
+            }
+        }
+        if (page is LibraryPage.Group && page.group.subtitle != null) {
             Text(
                 page.group.subtitle,
                 style = MaterialTheme.typography.bodyMedium,
@@ -419,6 +445,7 @@ private fun SectionChips(selected: LibrarySection, onSelect: (LibrarySection) ->
                 selected = section == selected,
                 onClick = { focus.clearFocus(); onSelect(section) },
                 label = { Text(stringResource(sectionLabel(section))) },
+                leadingIcon = { LunarGlyph(sectionGlyph(section), if (section == selected) LunarFlow.accent else LunarFlow.muted, Modifier.size(18.dp)) },
             )
         }
     }
@@ -462,6 +489,7 @@ private fun LazyListScope.BrowseRows(
             onFavorite = { model.toggleFavorite(track) },
             onAdd = { model.showDialog(PlaylistDialog.Pick(track)) },
             onExclude = track.contentUri?.let { { model.excludeTrack(track) } },
+            onFilesChanged = model::refresh,
             onRemove = playlist?.let { { model.removeFromPlaylist(it.id, track) } },
             onMoveUp = playlist?.takeIf { index > 0 }?.let { { model.moveInPlaylist(it.id, track, true) } },
             onMoveDown = playlist?.takeIf { index < content.tracks.lastIndex }?.let { { model.moveInPlaylist(it.id, track, false) } },
@@ -498,9 +526,10 @@ private fun GroupHeading(label: Int) {
     Text(
         stringResource(label),
         modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp).semantics { heading() },
-        style = MaterialTheme.typography.titleMedium,
+        style = MaterialTheme.typography.titleLarge,
+        color = LunarFlow.foreground,
     )
-    HorizontalDivider(color = LunarFlow.border)
+    HorizontalDivider(color = LunarFlow.border.copy(alpha = 0.6f))
 }
 
 @Composable

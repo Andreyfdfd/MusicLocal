@@ -1,6 +1,7 @@
 package io.github.andreyfdfd.musiclocal.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -51,11 +52,17 @@ internal fun TrackRow(
     onMoveUp: (() -> Unit)?,
     onMoveDown: (() -> Unit)?,
     onExclude: (() -> Unit)? = null,
+    onFilesChanged: () -> Unit = {},
 ) {
+    var fileAction by remember(track.contentUri) { mutableStateOf<String?>(null) }
+    if (!unavailable && track.contentUri != null) {
+        TrackFileActions(track, fileAction, { fileAction = null }, onFilesChanged)
+    }
     val shape = RoundedCornerShape(LunarFlow.cardRadius)
     Row(
         Modifier.fillMaxWidth().clip(shape).background(if (selected) LunarFlow.selectedSurface else LunarFlow.surface)
-            .heightIn(min = 60.dp),
+            .border(1.dp, if (selected) LunarFlow.accent.copy(alpha = 0.45f) else LunarFlow.border.copy(alpha = 0.55f), shape)
+            .heightIn(min = 68.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Row(
@@ -68,7 +75,7 @@ internal fun TrackRow(
         ) {
             TrackArtwork(
                 track.contentUri.takeUnless { unavailable }, track.mediaId,
-                Modifier.size(42.dp).clip(RoundedCornerShape(8.dp)), maxEdge = 128,
+                Modifier.size(48.dp).clip(RoundedCornerShape(12.dp)), maxEdge = 128,
             ) { MusicTile(if (selected) Glyph.Play else Glyph.Note, selected) }
             val artist = track.artist ?: stringResource(R.string.unknown_artist)
             val details = when {
@@ -96,7 +103,7 @@ internal fun TrackRow(
             Glyph.Heart, favoriteLabel, onFavorite, enabled = track.mediaId != null,
             ink = if (track.favorite) LunarFlow.accent else LunarFlow.muted, filled = track.favorite,
         )
-        if (track.mediaId != null || onExclude != null) {
+        if (track.mediaId != null || onExclude != null || (!unavailable && track.contentUri != null)) {
             RowMenu(stringResource(R.string.track_actions, track.title)) { close ->
                 if (track.mediaId != null) DropdownMenuItem(
                     text = { Text(stringResource(R.string.add_to_playlist)) },
@@ -106,6 +113,13 @@ internal fun TrackRow(
                     text = { Text(stringResource(R.string.scan_exclude_track)) },
                     onClick = { close(); onExclude() },
                 )
+                if (!unavailable && track.contentUri != null) {
+                    DropdownMenuItem(text = { Text(stringResource(R.string.file_location)) }, onClick = { close(); fileAction = "location" })
+                    if (android.os.Build.VERSION.SDK_INT >= 30) DropdownMenuItem(
+                        text = { Text(stringResource(R.string.file_delete), color = MaterialTheme.colorScheme.error) },
+                        onClick = { close(); fileAction = "delete" },
+                    )
+                }
                 if (onMoveUp != null) DropdownMenuItem(
                     text = { Text(stringResource(R.string.move_up)) },
                     onClick = { close(); onMoveUp() },
@@ -147,7 +161,8 @@ internal fun PlaylistRow(playlist: LibraryPlaylist, onOpen: () -> Unit) {
 private fun CollectionRow(symbol: Glyph, title: String, subtitle: String, onOpen: () -> Unit) {
     Row(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(LunarFlow.cardRadius)).background(LunarFlow.surface)
-            .clickable(role = Role.Button, onClick = onOpen).heightIn(min = 62.dp).padding(horizontal = 10.dp, vertical = 8.dp),
+            .border(1.dp, LunarFlow.border.copy(alpha = 0.55f), RoundedCornerShape(LunarFlow.cardRadius))
+            .clickable(role = Role.Button, onClick = onOpen).heightIn(min = 70.dp).padding(horizontal = 14.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
@@ -160,13 +175,13 @@ private fun CollectionRow(symbol: Glyph, title: String, subtitle: String, onOpen
 @Composable
 internal fun MusicTile(symbol: Glyph, selected: Boolean = false) {
     Box(
-        Modifier.size(40.dp).background(
-            if (selected) LunarFlow.accent.copy(alpha = 0.13f) else LunarFlow.deepBackground,
+        Modifier.size(48.dp).background(
+            if (selected) LunarFlow.accent.copy(alpha = 0.13f) else LunarFlow.accentSurface,
             RoundedCornerShape(LunarFlow.controlRadius),
         ),
         contentAlignment = Alignment.Center,
     ) {
-        LunarGlyph(symbol, if (selected) LunarFlow.accent else LunarFlow.muted)
+        LunarGlyph(symbol, LunarFlow.accent)
     }
 }
 

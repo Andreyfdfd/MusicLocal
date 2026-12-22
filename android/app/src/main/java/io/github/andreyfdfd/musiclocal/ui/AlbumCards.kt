@@ -1,6 +1,7 @@
 package io.github.andreyfdfd.musiclocal.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -64,7 +65,7 @@ internal fun RecentAlbums(albums: List<LibraryGroup>, model: LibraryViewModel, c
 private fun AlbumCard(album: LibraryGroup, model: LibraryViewModel, canPlay: Boolean, modifier: Modifier = Modifier) {
     val shape = RoundedCornerShape(LunarFlow.cardRadius)
     Column(
-        modifier.fillMaxWidth().clip(shape).background(LunarFlow.surface)
+        modifier.fillMaxWidth().clip(shape).background(LunarFlow.surface).border(1.dp, LunarFlow.border, shape)
             .clickable(role = Role.Button) { model.openGroup(GroupKind.Album, album) },
     ) {
         Box(Modifier.fillMaxWidth().aspectRatio(1f).background(LunarFlow.accentSurface), contentAlignment = Alignment.Center) {
@@ -74,7 +75,7 @@ private fun AlbumCard(album: LibraryGroup, model: LibraryViewModel, canPlay: Boo
         }
         Row(Modifier.padding(start = 10.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
-                Text(album.title, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
+                Text(album.title, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
                 album.subtitle?.let { Text(it, maxLines = 1, overflow = TextOverflow.Ellipsis, color = LunarFlow.muted) }
                 val tracks = pluralStringResource(R.plurals.track_count, album.trackCount, album.trackCount)
                 Text(

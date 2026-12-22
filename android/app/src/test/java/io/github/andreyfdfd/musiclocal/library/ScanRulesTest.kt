@@ -37,8 +37,10 @@ class ScanRulesTest {
         assertTrue(rules.includes(folder("Ringtones"), true))
         assertFalse(rules.includes(folder("Music/Hidden/Album"), false))
         assertFalse(rules.includes(folder("Musical"), false))
-        assertTrue(rules.copy(smart = false).includes(folder("Voice Recorder"), false))
+        assertFalse(rules.copy(smart = false).includes(folder("Voice Recorder"), false))
         assertFalse(rules.copy(smart = false).includes(folder("Music/Hidden"), false))
+        assertTrue(rules.copy(smart = false).includes(folder("Music/Live"), false))
+        assertTrue(ScanRules(smart = false).includes(folder("Voice Recorder"), false))
     }
     @Test fun durationFilterPreservesUnknownAndBoundaryValues() {
         val rules = ScanRules(minimumSeconds = 30)

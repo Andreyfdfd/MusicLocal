@@ -230,4 +230,12 @@
     <string name="scan_duration_off">Off</string>
     <string name="scan_exclude_track">Exclude from library</string>
     <string name="scan_restore_tracks">Restore excluded tracks (%1$d)</string>
+    <string name="file_location">File location</string>
+    <string name="file_open_folder">Open folder</string>
+    <string name="file_path_copied">Folder unavailable. File path copied.</string>
+    <string name="file_delete">Delete from device</string>
+    <string name="file_delete_warning">This permanently deletes the file. Android will ask for confirmation.</string>
+    <string name="file_continue">Continue</string>
+    <string name="file_delete_error">Could not request deletion</string>
+    <string name="scan_finished_counts">Scan complete: added %1$d, updated %2$d, removed %3$d, unavailable %4$d</string>
 </resources>

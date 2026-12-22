@@ -58,6 +58,15 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
     private val mutableMessages = MutableSharedFlow<Int>(extraBufferCapacity = 1)
     private val reload = MutableStateFlow(0)
     private var scan: Job? = null
+    private val mutableScanning = MutableStateFlow(false)
+    val scanning = mutableScanning.asStateFlow()
+    private var manualScan = false
+
+    fun refreshManually() {
+        if (scan != null) return
+        manualScan = true
+        refresh()
+    }
     private var refreshPending = false
     private var startPlayback: Job? = null
 
@@ -197,10 +206,17 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
         }
         if (result.value.failed) reload.update { it + 1 }
 
+        val notify = manualScan
+        manualScan = false
+        mutableScanning.value = true
         scan = viewModelScope.launch(start = CoroutineStart.LAZY) {
             if (mutableStatus.value != LibraryStatus.Ready) mutableStatus.value = LibraryStatus.Loading
             try {
-                library.refresh(preferences.options.filterNotNull().first().scanRules)
+                val changes = library.refresh(preferences.options.filterNotNull().first().scanRules)
+                if (notify) {
+                    val app = getApplication<Application>()
+                    android.widget.Toast.makeText(app, app.getString(R.string.scan_finished_counts, changes.added, changes.updated, changes.removed, changes.unavailable), android.widget.Toast.LENGTH_LONG).show()
+                }
                 mutableStatus.value = LibraryStatus.Ready
             } catch (error: CancellationException) {
                 throw error
@@ -212,6 +228,7 @@ internal class LibraryViewModel(application: Application) : AndroidViewModel(app
                 mutableStatus.value = LibraryStatus.Error
             } finally {
                 scan = null
+                mutableScanning.value = false
                 if (refreshPending) {
                     refreshPending = false
                     refresh()

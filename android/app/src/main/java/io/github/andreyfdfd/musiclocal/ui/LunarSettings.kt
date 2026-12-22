@@ -128,7 +128,7 @@ internal fun LunarSettings(
                 Switch(rules.smart, onCheckedChange = null)
             }
             Text(stringResource(if (rules.smart) R.string.scan_smart_hint else R.string.scan_full_hint))
-            TextButton(onClick = { folderDialog = "music" }, enabled = rules.smart) {
+            TextButton(onClick = { folderDialog = "music" }) {
                 Text(stringResource(R.string.scan_music_folders, rules.musicFolders.size))
             }
             TextButton(onClick = { folderDialog = "excluded" }) {
@@ -139,10 +139,10 @@ internal fun LunarSettings(
             ) { Text(stringResource(R.string.scan_restore_tracks, rules.excludedUris.size)) }
             Text(stringResource(R.string.scan_min_duration))
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                for (seconds in listOf(0, 15, 30, 60, 120)) {
+                for (seconds in listOf(0, 5, 10, 15, 30, 45, 60, 90, 120, 180, 240, 300)) {
                     FilterChip(selected = rules.minimumSeconds == seconds,
                         onClick = { model.setScanRules(rules.copy(minimumSeconds = seconds)) },
-                        label = { Text(if (seconds == 0) stringResource(R.string.scan_duration_off) else seconds.toString()) })
+                        label = { Text(if (seconds == 0) stringResource(R.string.scan_duration_off) else "${seconds / 60}:${(seconds % 60).toString().padStart(2, '0')}") })
                 }
             }
             folderDialog?.let { choice ->

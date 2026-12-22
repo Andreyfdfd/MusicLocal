@@ -20,24 +20,24 @@ class LunarMixTest {
     }
 
     @Test
-    fun deduplicatesWithinGroupsAndExhaustsEachCycleBeforeRepeating() {
+    fun preservesDistinctFilesAndExhaustsEachCycleBeforeRepeating() {
         val catalog = MixCatalog(rules, listOf(
             track(1, "same", "Folk Metal"), track(2, "same", "Power Metal"),
             track(3, null, "Metal"), track(4, "", "Metal"), track(5, "same", "Rock"),
         ))
-        assertEquals(mapOf("all" to 3, "metal" to 3, "rock" to 1),
+        assertEquals(mapOf("all" to 5, "metal" to 4, "rock" to 1),
             catalog.options.associate { it.id to it.count })
         val random = Random(23)
         var previous: String? = null
         repeat(30) {
             val cycle = catalog.cycle("metal", previous, random = random)
-            assertEquals(setOf("same", track(3, null, "").contentUri, track(4, null, "").contentUri),
+            assertEquals((1..4).map { track(it, null, "").contentUri }.toSet(),
                 cycle.map { it.mixKey }.toSet())
-            assertEquals(3, cycle.size)
+            assertEquals(4, cycle.size)
             assertNotEquals(previous, cycle.first().mixKey)
             previous = cycle.last().mixKey
         }
-        assertEquals("same", catalog.cycle("rock", "same").single().mixKey)
+        assertEquals(track(5, "same", "").contentUri, catalog.cycle("rock", track(5, "same", "").contentUri).single().mixKey)
         assertTrue(catalog.cycle("rock", unavailableUris = setOf(track(5, "same", "").contentUri)).isEmpty())
     }
 

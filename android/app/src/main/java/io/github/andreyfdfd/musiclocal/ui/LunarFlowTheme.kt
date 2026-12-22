@@ -22,8 +22,8 @@ internal object LunarFlow {
 
     val small = 8.dp
     val medium = 16.dp
-    val controlRadius = 10.dp
-    val cardRadius = 16.dp
+    val controlRadius = 14.dp
+    val cardRadius = 20.dp
     val heroRadius = 22.dp
 }
 

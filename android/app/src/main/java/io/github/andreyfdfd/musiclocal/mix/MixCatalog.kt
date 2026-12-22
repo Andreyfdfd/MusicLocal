@@ -54,4 +54,4 @@ internal class MixCatalog(rules: GenreRules, tracks: List<MixSourceTrack>) {
 }
 
 internal val QueueTrack.mixKey: String
-    get() = portableMediaId ?: contentUri
+    get() = contentUri

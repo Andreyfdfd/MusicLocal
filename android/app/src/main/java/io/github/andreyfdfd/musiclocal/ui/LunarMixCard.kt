@@ -71,7 +71,7 @@ internal fun LunarMixCard(model: LibraryViewModel, enabled: Boolean, options: Lu
             ) {
                 Text(stringResource(R.string.lunar_mix), style = MaterialTheme.typography.headlineLarge,
                     modifier = Modifier.semantics { heading() })
-                Text(stringResource(R.string.mix_tracks, count), color = LunarFlow.muted)
+                Text(stringResource(R.string.mix_tracks, count) + " / " + (categories.firstOrNull { it.id == ALL_MUSIC }?.count ?: 0), color = LunarFlow.muted)
                 Button(
                     onClick = { model.playMix(category) },
                     enabled = canToggle,
