@@ -343,7 +343,7 @@ internal class AudioLibrary(
                             contentUri = uri.toString(),
                             title = title,
                             artist = artist,
-                            volumeName = volume,
+                            volumeName = volume ?: MediaStore.VOLUME_EXTERNAL,
                             sizeBytes = it.nonNegativeLong(sizeColumn),
                             modifiedSeconds = it.nonNegativeLong(modifiedColumn),
                             generationModified = it.nonNegativeLong(generationColumn),
