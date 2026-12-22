@@ -261,7 +261,7 @@ internal class AudioLibrary(
 
     private fun mountedVolumes(): Set<String> =
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) MediaStore.getExternalVolumeNames(context)
-        else emptySet()
+        else setOf(MediaStore.VOLUME_EXTERNAL)
 
     suspend fun queueExclusions(rules: ScanRules): Set<String> = withContext(Dispatchers.IO) {
         if (!rules.smart && rules.excludedFolders.isEmpty() && rules.minimumSeconds == 0 && rules.excludedUris.isEmpty()) return@withContext emptySet()
