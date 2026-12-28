@@ -190,7 +190,7 @@ class YearlyRecapPage(QWidget):
 
         root = QVBoxLayout(self)
 
-        root.setContentsMargins(18,12,18,14)
+        root.setContentsMargins(32,12,32,14)
         root.setSpacing(8)
 
         header = QHBoxLayout()
@@ -198,7 +198,7 @@ class YearlyRecapPage(QWidget):
         title = QLabel("LUNAR RECAP")
         title.setStyleSheet(
             "color:#d4b52c;"
-            "font-size:14px;"
+            "font-size:16px;letter-spacing:2px;"
             "font-weight:700;"
         )
 
@@ -222,9 +222,15 @@ class YearlyRecapPage(QWidget):
         root.addWidget(self.canvas,1)
 
         self.controls = QWidget()
+        self.controls.setObjectName("RecapControls")
+        self.controls.setStyleSheet("""
+            #RecapControls { background: #19191e; border-radius: 18px; }
+            #RecapControls #MutedText { color: #ffdf00; font-size: 15px; font-weight: 650; }
+            #RecapControls QPushButton { border-radius: 16px; padding: 7px 12px; }
+        """)
 
         controls = QHBoxLayout(self.controls)
-        controls.setContentsMargins(0,0,0,0)
+        controls.setContentsMargins(10,8,10,8)
 
         self.previous_button = _ui.bind(QPushButton("← Назад"), "← Назад")
         self.previous_button.setObjectName("GhostButton")

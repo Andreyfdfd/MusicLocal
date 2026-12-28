@@ -124,7 +124,7 @@ class Feedback(QWidget):
 def attach(button):
     if (isinstance(button, QAbstractButton) and button.objectName() in {
             "LunarPrimary", "LunarShortcut", "LunarLibraryAction", "LunarListeningAction",
-            "SideButton", "LunarMixGenre", "LunarLink"}):
+            "SideButton", "LunarMixGenre", "LunarLink", "CategoryButton", "SettingsAction"}):
         if not hasattr(button, "_flow_feedback"):
             button._flow_feedback = Feedback(button)
         return True

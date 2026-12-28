@@ -45,7 +45,7 @@ QLabel {
 }
 
 QLabel#SettingsTitle {
-    font-size: 36px;
+    font-size: 40px;
     font-weight: 700;
 }
 
@@ -55,8 +55,8 @@ QLabel#CategoryTitle {
 }
 
 QLabel#SettingsHint {
-    color: #8c8c96;
-    font-size: 12px;
+    color: #acaab6;
+    font-size: 13px;
 }
 
 QLabel#SettingsEyebrow {
@@ -274,9 +274,15 @@ class LunarToggle(QAbstractButton):
             Qt.FocusPolicy.StrongFocus
         )
 
-        self.toggled.connect(
-            lambda _:self.update()
-        )
+        from .motion import Channel
+        self.position = Channel(self, self._redraw)
+        self.toggled.connect(self._slide)
+
+    def _slide(self, checked):
+        self.position.to(float(checked), "focus", spring=True)
+
+    def _redraw(self, _):
+        self.update()
 
     def sizeHint(self):
         return QSize(48,27)
@@ -309,7 +315,7 @@ class LunarToggle(QAbstractButton):
 
             p.setBrush(QColor(knob))
 
-            x = 25 if self.isChecked() else 5
+            x = 5 + 20*self.position.value
 
             p.drawEllipse(
                 QRectF(x,5,17,17)
@@ -417,12 +423,14 @@ class SettingsPage(QWidget):
 
         self.scroll = QScrollArea()
         self.scroll.setWidgetResizable(True)
+        self.scroll.setMaximumWidth(1050)
 
         self.scroll.setHorizontalScrollBarPolicy(
             Qt.ScrollBarPolicy.ScrollBarAlwaysOff
         )
 
         body.addWidget(self.scroll,1)
+        body.setAlignment(Qt.AlignmentFlag.AlignLeft)
 
         self.refresh()
 
@@ -497,7 +505,7 @@ class SettingsPage(QWidget):
                 0,0,8,12
             )
 
-            self.panel_layout.setSpacing(10)
+            self.panel_layout.setSpacing(8)
 
             self.panel_layout.addWidget(
                 self.label(
@@ -571,7 +579,7 @@ class SettingsPage(QWidget):
         frame = QFrame()
 
         frame.setObjectName("PreferenceRow")
-        frame.setMinimumHeight(66)
+        frame.setMinimumHeight(72)
 
         layout = QHBoxLayout(frame)
 
@@ -873,9 +881,9 @@ class SettingsPage(SettingsPage):
             }
 
             QFrame#PreferenceRow {
-                background:rgba(25,25,29,220);
-                border:1px solid #29292e;
-                border-radius:10px;
+                background:#1b1b20;
+                border:1px solid transparent;
+                border-radius:14px;
             }
 
             QFrame#PreferenceRow:hover {

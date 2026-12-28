@@ -22,11 +22,11 @@ def apply_stylesheet(window) -> None:
             background: transparent;
         }}
         QToolTip {{
-            background: #262628;
+            background: #232329;
             color: white;
             border: 1px solid #3a3a3d;
-            border-radius: 11px;
-            padding: 9px 12px;
+            border-radius: 8px;
+            padding: 7px 10px;
             font-size: 13px;
         }}
         #Sidebar {{
@@ -390,9 +390,10 @@ def apply_stylesheet(window) -> None:
         #VolumeSlider::sub-page:horizontal {{ background: {ACCENT}; height: 6px; border-radius: 3px; }}
         #VolumeSlider::handle:horizontal {{ background: #f5f5f5; border: 2px solid #28251c; width: 14px; height: 14px; margin: -4px 0; border-radius: 7px; }}
         #ScrollArea {{ border: none; background: transparent; }}
-        QScrollBar:vertical {{ background: transparent; width: 11px; margin: 4px; }}
-        QScrollBar::handle:vertical {{ background: #45454d; border-radius: 6px; min-height: 54px; }}
-        QScrollBar::handle:vertical:hover {{ background: #47474b; }}
+        QScrollBar:vertical {{ background: transparent; width: 10px; margin: 2px; }}
+        QScrollBar::handle:vertical {{ background: #494952; border-radius: 3px; min-height: 40px; }}
+        QScrollBar::handle:vertical:hover {{ background: #777780; }}
+        QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {{ background: transparent; }}
         QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{ height: 0; }}
         #HistoryMetricCard {{
             background: qlineargradient(x1:0, y1:0, x2:1, y2:1,
@@ -479,15 +480,33 @@ def apply_stylesheet(window) -> None:
         #CollectionList::item:hover {{ background: {SURFACE_HOVER}; }}
         #CollectionList::item:selected {{ background: {SURFACE_ACTIVE}; color: {ACCENT}; }}
         #CollectionList:focus {{ border-color: {ACCENT}; }}
+        QMessageBox, QInputDialog {{ background: #19191e; color: {TEXT}; }}
+        QMessageBox QLabel, QInputDialog QLabel {{ color: {TEXT}; font-size: 15px; padding: 6px; }}
+        QMessageBox QPushButton, QInputDialog QPushButton {{
+            color: {TEXT}; border: 1px solid #383840; border-radius: 16px; min-width: 88px;
+            padding: 8px 14px; background: #25252b;
+        }}
+        QMessageBox QPushButton:hover, QInputDialog QPushButton:hover {{ background: #35353b; }}
+        QMessageBox QPushButton:focus, QInputDialog QPushButton:focus {{ border-color: {ACCENT}; }}
+        QMessageBox QPushButton:pressed, QInputDialog QPushButton:pressed {{ background: #433c23; }}
+        QInputDialog QLineEdit {{ background: #121216; border: 1px solid #484852; border-radius: 9px; padding: 9px; }}
+        QComboBox QAbstractItemView {{ background: #19191e; padding: 5px; border: 1px solid #383840;
+            selection-background-color: #352f20; selection-color: {ACCENT}; }}
+        QComboBox QAbstractItemView::item {{ min-height: 32px; padding: 0 9px; border-radius: 7px; }}
+        #EmptyState {{ color: #c1c1ca; padding: 12px 4px; font-size: 16px; }}
+        #ScanCard {{ background: #1b1b20; border: 1px solid #37373f; border-radius: 22px; }}
+        #ScanCard QProgressBar {{ background: #303038; border: 0; border-radius: 5px; min-height: 10px; }}
+        #ScanCard QProgressBar::chunk {{ background: {ACCENT}; border-radius: 5px; }}
+        QMenu::separator {{ height: 1px; background: #34343b; margin: 5px 12px; }}
         QMenu {{
-            background: #202024;
+            background: #1d1d23;
             color: white;
             border: 1px solid #45454d;
             border-radius: 15px;
             padding: 8px;
             font-size: 14px;
         }}
-        QMenu::item {{ padding: 12px 26px; border-radius: 10px; }}
+        QMenu::item {{ padding: 9px 20px; border-radius: 8px; }}
         /* LUNAR_INTERACTION_STANDARD_10 */
         QMenu::item:disabled {{ color: #686871; background: transparent; }}
         #SearchField:disabled {{ color: #686871; background: #202024; }}

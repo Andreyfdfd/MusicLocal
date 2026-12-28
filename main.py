@@ -7661,10 +7661,11 @@ class MainWindow(QMainWindow):
 
             self.search_header.edit.setFixedHeight(40)
             self.search_header.edit.setMaximumWidth(820)
-            self.search_header.edit.setPlaceholderText(_lunar_ui_tr("Поиск по медиатеке"))
+            _lunar_ui_set(self.search_header.edit, "setPlaceholderText", "Поиск по медиатеке")
             hint = QLabel("Ctrl  +  F", objectName="SearchHint")
-            self.search_header.layout().addWidget(hint)
-            self.search_header.layout().addStretch(1)
+            hint.setFixedHeight(25)
+            self.search_header.layout().insertWidget(2, hint, 0, Qt.AlignmentFlag.AlignVCenter)
+            self.search_header.layout().addStretch(0)
 
             self.search_header.edit.addAction(lunar_flow.icon("search"), QLineEdit.ActionPosition.LeadingPosition)
 

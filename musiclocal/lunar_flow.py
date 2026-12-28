@@ -629,21 +629,22 @@ class LunarOverview(QWidget):
 
 def stylesheet():
     return f"""
-        #LunarSidebar {{ background: {BG_DEEP}; border-right: 1px solid {BORDER}; }}
+        #LunarSidebar {{ background: #0e0e12; border-right: 1px solid #222228; }}
         #LunarSidebar #SideButton {{
             border: 1px solid transparent; border-radius: {RADIUS["control"]}px;
-            padding-left: 12px; color: {MUTED}; font-weight: 500;
+            padding-left: 14px; color: #c3c2ca; font-weight: 500; font-size: 14px;
         }}
         #LunarSidebar #SideButton:hover {{ background: {SURFACE_HOVER}; color: {TEXT}; }}
-        #LunarSidebar #SideButton:checked {{ background: {SURFACE}; color: {TEXT}; }}
+        #LunarSidebar #SideButton:checked {{ background: #2a2519; color: {ACCENT}; font-weight: 650; }}
         #LunarSidebar #SideButton:pressed {{ background: {SURFACE_ACTIVE}; }}
         #LunarSidebar #SideButton:focus {{ border-color: {ACCENT}; }}
         #LunarSidebar #SidebarCaption, #LunarSidebar #SidebarStatus {{ color: {DIM}; }}
         #LunarMarker {{ background: {ACCENT}; border-radius: 2px; }}
         #LunarSearchHeader {{ background: {BG}; }}
+        #SearchHint {{ color: {MUTED}; border-radius: 6px; background: #202025; padding: 4px 8px; font-size: 12px; }}
         #LunarSearchHeader #SearchField {{
             background: {SURFACE}; border: 1px solid {BORDER};
-            border-radius: {RADIUS["control"]}px; font-size: {TYPE["body"]}px; padding: 0 12px;
+            border-radius: 20px; font-size: {TYPE["body"]}px; padding: 0 16px;
         }}
         #LunarSearchHeader #SearchField:hover {{ background: {SURFACE_HOVER}; }}
         #LunarSearchHeader #SearchField:focus {{ border-color: {ACCENT}; }}
@@ -700,7 +701,7 @@ def stylesheet():
         #LunarRecent::item:hover {{ background: {SURFACE_HOVER}; }}
         #LunarRecent::item:selected {{ background: {SURFACE_ACTIVE}; color: {TEXT}; }}
         #LunarPlayer {{
-            background: {BG_DEEP}; border: 0; border-top: 1px solid {BORDER}; border-radius: 0;
+            background: #16161b; border: 0; border-top: 1px solid #28282f; border-radius: 0;
         }}
         #LunarPlayer #PlayerFavoriteButton:checked, #LunarPlayer #ShuffleButton:checked,
         #LunarPlayer #RepeatButton[repeatActive="true"] {{
@@ -709,5 +710,9 @@ def stylesheet():
         #LunarPlayer #VolumeSlider {{ background: transparent; border: 1px solid transparent; border-radius: 6px; }}
         #LunarPlayer #VolumeSlider:focus {{ border-color: {ACCENT}; }}
         #LunarPlayer #VolumeSlider::sub-page:horizontal {{ background: {MUTED}; }}
-        #LunarStatus {{ background: {BG_DEEP}; color: {DIM}; padding: 1px 14px; font-size: {TYPE["caption"]}px; }}
+        #LunarPlayer #VolumeSlider:hover::sub-page:horizontal {{ background: {ACCENT}; }}
+        #LunarPlayer #VolumeSlider::handle:horizontal {{ border-color: #16161b; }}
+        #LunarPlayer #QueueCombo {{ min-height: 22px; background: #24242b; border: 1px solid transparent; }}
+        #LunarPlayer #QueueCombo:hover, #LunarPlayer #QueueCombo:focus {{ border-color: #82723c; }}
+        #LunarStatus {{ background: #16161b; color: {MUTED}; padding: 1px 14px; font-size: {TYPE["caption"]}px; }}
     """
