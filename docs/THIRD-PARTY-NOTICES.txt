@@ -1,4 +1,4 @@
-Music Local 2.2.0 — third-party notices
+Music Local 2.3.0 — third-party notices
 
 The application includes the following components. Exact Python package versions
 are recorded in BUILD_INFO.txt. License notices shipped with the components

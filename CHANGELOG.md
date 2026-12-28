@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.3.0 — Windows · local review
+
+- Shared artist links, favorite controls and menus across recent tracks, queue and library lists.
+- Confirmed Windows Recycle Bin operation for one indexed local audio file. Listening statistics and playlist references survive removal.
+- Compact home shortcuts with 8 px spacing and responsive hero height.
+
 ## 2.1.0 — Lunar Flow
 
 - Updated track, artist, album and genre navigation.

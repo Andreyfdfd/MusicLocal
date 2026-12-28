@@ -42,6 +42,7 @@ def append_notices(app, dotnet):
     shutil.copyfile(repo / "docs" / "THIRD-PARTY-NOTICES.txt", app / "THIRD-PARTY-NOTICES.txt")
     licenses = app / "licenses"
     licenses.mkdir()
+    shutil.copyfile(repo / "LICENSE", licenses / "MusicLocal-MIT.txt")
     versions = []
     for package in APP_DEPENDENCIES:
         distribution = importlib.metadata.distribution(package)
@@ -59,7 +60,7 @@ def append_notices(app, dotnet):
     for name in ("LICENSE.txt", "ThirdPartyNotices.txt"):
         shutil.copyfile(dotnet / name, licenses / f"dotnet-{name}")
     (app / "BUILD_INFO.txt").write_text(
-        "Music Local 2.2.0\nPlatform: Windows x64\nApplication: YandexMusicLocal.exe\n"
+        "Music Local 2.3.0\nPlatform: Windows x64\nApplication: YandexMusicLocal.exe\n"
         f"Python: {sys.version.split()[0]}\nVideoLAN: {VLC_VERSION}\n" + "\n".join(versions) + "\n",
         encoding="utf-8",
     )
