@@ -1,6 +1,6 @@
 <img src="assets/local_music_moon.png" width="72" alt="Music Local moon">
 
-# Music Local 2.3.0
+# Music Local 2.4.0
 
 A Windows player for local music, with the Lunar Flow interface. [Русский](README.md)
 
@@ -14,7 +14,7 @@ A Windows player for local music, with the Lunar Flow interface. [Русский
 
 ## Install
 
-Windows 2.3.0 is under local review. Recent tracks support favorites and artist navigation. Confirm Delete file to move one audio file to the Windows Recycle Bin. Rescan after restoring it.
+Windows 2.4.0 — Lunar Flow Experience is under local review. Explore the new home scene, library and listening view. Reduce or disable motion in Settings. Recent tracks support favorites and artist navigation. Confirm Delete file to move one audio file to the Windows Recycle Bin. Rescan after restoring it.
 
 Windows 11 x64 is recommended. The offline installer includes Python, Qt, libVLC and the .NET Desktop Runtime. It installs per user, creates a Start menu shortcut by default and offers an optional desktop shortcut. Choose your existing music folder on your first launch.
 

@@ -1,6 +1,14 @@
 # Changelog
 
-## 2.3.0 — Windows · local review
+## 2.4.0 — Windows · Lunar Flow Experience · кандидат
+
+- Новая главная сцена с обложкой, луной и волнами. Компактный выбор жанров, навигация и поиск Ctrl+F.
+- Переходы между каталогом и альбомом, плеером и экраном прослушивания. Локальные реакции кнопок и строк с учётом режима движения.
+- Обновлены списки, страницы исполнителей, очередь, текст песни, настройки, меню, подтверждения и итоги года.
+- Сохранение видимого трека при изменениях списка, исправление рисования жанров, кэширование фона и частиц.
+- [Проект стандарта](docs/lunar-flow/experience-2.1.md) и [испытания Windows](docs/lunar-flow/validation-2.4.md).
+
+## 2.3.0 — Windows · функциональная приёмка завершена
 
 - Shared artist links, favorite controls and menus across recent tracks, queue and library lists.
 - Confirmed Windows Recycle Bin operation for one indexed local audio file. Listening statistics and playlist references survive removal.

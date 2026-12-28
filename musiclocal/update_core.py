@@ -10,7 +10,7 @@ from urllib.parse import urlsplit
 
 REPOSITORY = 'Andreyfdfd/MusicLocal'
 API = f'https://api.github.com/repos/{REPOSITORY}/releases/latest'
-CURRENT_VERSION = "2.3.0"
+CURRENT_VERSION = "2.4.0"
 
 @dataclass(frozen=True)
 class ReleaseResult:
