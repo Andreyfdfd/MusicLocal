@@ -2918,7 +2918,7 @@ class Sidebar(QFrame):
 
         root.addSpacing(10)
 
-        sep_label = QLabel("НАСТРОЙКИ" if lunar else "БИБЛИОТЕКА")
+        sep_label = QLabel("ПРИЛОЖЕНИЕ" if lunar else "БИБЛИОТЕКА")
 
         sep_label.setObjectName("SidebarCaption")
 

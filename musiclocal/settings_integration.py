@@ -46,7 +46,6 @@ def install_sidebar(sidebar):
         "folder","Настройки"
     )
 
-    button.setObjectName("LunarSettingsButton")
 
     # Use a neutral settings glyph until the
     # shared icon library receives its gear icon.
@@ -120,14 +119,14 @@ def install_sidebar(sidebar):
     layout = sidebar.layout()
 
     position = layout.indexOf(
-        sidebar.btn_yearly
+        sidebar.btn_folder
     )
 
     if position < 0:
         layout.addWidget(button)
     else:
         layout.insertWidget(
-            position+1,button
+            position,button
         )
 
     original = sidebar.set_active
@@ -239,8 +238,8 @@ def apply_navigation_language(window):
         "LISTENING":(
             "ПРОСЛУШИВАНИЕ","LISTENING"
         ),
-        "НАСТРОЙКИ":("НАСТРОЙКИ","SETTINGS"),
-        "SETTINGS":("НАСТРОЙКИ","SETTINGS")
+        "ПРИЛОЖЕНИЕ":("ПРИЛОЖЕНИЕ","APPLICATION"),
+        "APPLICATION":("ПРИЛОЖЕНИЕ","APPLICATION")
     }
 
     language = locale.language
