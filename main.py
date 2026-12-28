@@ -7678,7 +7678,7 @@ class MainWindow(QMainWindow):
             self.catalog_shelf = collection_design.CoverShelf(
                 load_qimage_from_cover, resolve_track_cover_path, self
             )
-            self.overview = lunar_flow.LunarOverview(self.catalog_shelf)
+            self.overview = lunar_flow.LunarOverview(self.catalog_shelf, AsyncCover(384, 22))
             self.overview.artist.clicked.connect(
                 lambda: self.show_artist_tracks(self.overview.artist.full_text())
             )
