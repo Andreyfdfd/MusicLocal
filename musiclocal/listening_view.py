@@ -13,6 +13,7 @@ from PyQt6.QtWidgets import (
     QListWidgetItem, QPlainTextEdit, QPushButton, QSizePolicy, QStyledItemDelegate, QVBoxLayout, QWidget,
 )
 
+from .motion import TIMES, mode
 from .design import ACCENT, BG, BG_DEEP, BORDER, DIM, MUTED, SURFACE, SURFACE_ACTIVE, SURFACE_HOVER, TEXT
 from .formatting import format_ms, safe_text
 from .lunar_flow import LAYOUT, MOTION, RADIUS, SPACE, TYPE, LunarHero, icon, label
@@ -73,25 +74,64 @@ class CoverTransition(QLabel):
         return QRect(point, widget.size())
 
     def fly(self, source, target):
+        self.travel(source.pixmap(), self._bounds(source), self._bounds(target), target)
+
+    def travel(self, image, start, end, target=None):
+        if self.isVisible():
+            start = self.geometry()
         self.cancel()
-        original = source.pixmap()
-        if not original or original.isNull() or not target.isVisible():
+        if mode(self) != "full" or not image or image.isNull() or end.isEmpty():
             return
-        start = self._bounds(source)
-        end = self._bounds(target)
-        self._target = target
-        opacity = QGraphicsOpacityEffect(target)
-        opacity.setOpacity(0)
-        target.setGraphicsEffect(opacity)
-        target.installEventFilter(self)
-        self.setPixmap(original)
+        if target is not None:
+            if not target.isVisible():
+                return
+            self._target = target
+            opacity = QGraphicsOpacityEffect(target)
+            opacity.setOpacity(0)
+            target.setGraphicsEffect(opacity)
+            target.installEventFilter(self)
+        self.setPixmap(image)
         self.setGeometry(start)
         self.show()
         self.raise_()
-        self._geometry.setDuration(MOTION["page_ms"])
+        self._geometry.setEasingCurve(QEasingCurve.Type.InOutCubic)
+        self._geometry.setDuration(TIMES["morph"])
         self._geometry.setStartValue(start)
         self._geometry.setEndValue(end)
         self._geometry.start()
+
+    def album_origin(self, view, key):
+        if mode(self) != "full" or not view.isVisible():
+            return None
+        index = view.currentIndex()
+        entry = index.data(Qt.ItemDataRole.UserRole)
+        if not entry or entry.key != key:
+            return None
+        rect = view.entry_delegate.album_art_rect(view.visualRect(index).adjusted(0, 1, -10, -10))
+        if not view.viewport().rect().contains(rect):
+            return None
+        origin = self._bounds(view.viewport()).topLeft()
+        return view.viewport().grab(rect), rect.translated(origin), view.viewport().size()
+
+    def page_changed(self, window):
+        old = getattr(self, "_last_page", None)
+        current = window.stack.currentWidget()
+        self._last_page = current
+        if mode(window) != "full" or window._closing:
+            self.cancel()
+            return
+        if old is window.now_playing_page and window.current_track:
+            self.fly(old.cover, window.player_bar.cover)
+        elif old is window.album_page and current is window.album_grid and self.album_snapshot:
+            image, rect, size = self.album_snapshot
+            if current.items.viewport().size() == size:
+                self.travel(image, self._bounds(old.cover), rect)
+            else:
+                self.cancel()
+        elif current is not window.now_playing_page:
+            self.cancel()
+
+    album_snapshot = None
 
     def eventFilter(self, watched, event):
         if watched is self._target and event.type() in (QEvent.Type.Move, QEvent.Type.Resize):
@@ -128,7 +168,7 @@ class _LyricDelegate(QStyledItemDelegate):
         painter.save()
         painter.setClipRect(rect)
         if active:
-            painter.setBrush(QColor(SURFACE_ACTIVE))
+            painter.setBrush(QColor("#352f1b"))
         else:
             painter.setBrush(option.palette.brush(QPalette.ColorRole.Highlight)
                              if view.currentRow() == index.row() and view.hasFocus() else Qt.BrushStyle.NoBrush)
@@ -418,14 +458,20 @@ class ListeningPage(QWidget):
         self.add.setVisible(not atmospheric)
         self.favorite.setVisible(not atmospheric)
         panel = min(LAYOUT["lyrics_width"], max(LAYOUT["lyrics_width_min"], round(self.width() * .29)))
+        if self.width() > 1370:
+            panel = min(490, round(self.width()*.265))
         self.lyrics.setFixedWidth(panel)
         space = self.width() - 2 * SPACE["gutter"] - (panel + SPACE["medium"] if show_lyrics else 0)
         preferred = int(space * (.46 if show_lyrics else .47))
-        size = min(LAYOUT["listening_cover_size"], preferred, self.height() - 110)
+        limit = max(LAYOUT["listening_cover_size"], min(620, int(self.width()*.32)))
+        size = min(limit, preferred, self.height() - 110)
         size = max(LAYOUT["listening_cover_min"], size)
         self.cover.setFixedSize(size, size)
         self._old_cover.resize(self.cover.size())
-        title_size = 26 if show_lyrics and space < 680 else 30 if show_lyrics else 42
+        title_size = min(58, max(26, int((space - size)*.087)))
+        inset = max(24, min(112, (space-size)//8))
+        self._stage_row.setContentsMargins(inset, 16, inset, 16)
+        self._stage_row.setSpacing(max(20, inset//2))
         if self.title.property("titleSize") != title_size:
             self.title.setProperty("titleSize", title_size)
             self.title.setStyleSheet(f"font-size: {title_size}px")
@@ -469,6 +515,7 @@ class ListeningPage(QWidget):
 
     def _cover_ready(self):
         self._cover_drawn = True
+        self.stage.illuminate(self.cover.pixmap())
         if self._old_cover.isVisible():
             self._cover_fade.setDuration(MOTION["page_ms"])
             self._cover_fade.setStartValue(1.0)
@@ -576,7 +623,7 @@ def stylesheet():
         #LunarListeningTitle {{ color: {TEXT}; font-weight: 720; }}
         #LunarListeningMeta {{ color: {DIM}; font-size: {TYPE["caption"]}px; }}
         #LunarListeningAction {{
-            border: 1px solid {BORDER}; background: {SURFACE}; color: {TEXT};
+            border: 1px solid transparent; background: #25252a; color: {TEXT};
             border-radius: {RADIUS["control"]}px; padding: 6px 10px;
             text-align: left; font-weight: 600; min-height: 22px;
         }}
@@ -588,10 +635,10 @@ def stylesheet():
             background: {SURFACE_ACTIVE}; border: 1px solid {BORDER}; border-radius: {RADIUS["control"]}px;
         }}
         #LunarLyricsPanel {{
-            background: {SURFACE}; border: 1px solid {BORDER}; border-radius: {RADIUS["card"]}px;
+            background: #16161b; border: 0; border-radius: {RADIUS["card"]}px;
         }}
         #LunarLyricsLines, #LunarLyricsPlain {{
-            border: 0; background: transparent; color: {TEXT}; font-size: {TYPE["body"] + 1}px;
+            border: 0; background: transparent; color: {TEXT}; font-size: {TYPE["body"] + 2}px;
             selection-background-color: {SURFACE_HOVER}; outline: 0;
         }}
     """

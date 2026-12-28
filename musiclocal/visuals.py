@@ -221,6 +221,8 @@ class SeekSlider(QSlider):
 
     def __init__(self, parent=None, *, handle_radius=HANDLE_RADIUS, track_height=TRACK_HEIGHT):
         super().__init__(Qt.Orientation.Horizontal, parent)
+        from .motion import Channel
+        self.emphasis = Channel(self, self._redraw)
         self.handle_radius = handle_radius
         self.track_height = track_height
         self.setTracking(True)
@@ -231,6 +233,17 @@ class SeekSlider(QSlider):
         self.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground, True)
         self.setAutoFillBackground(False)
         self.setMinimumHeight(30)
+
+    def _redraw(self, _):
+        self.update()
+
+    def enterEvent(self, event):
+        super().enterEvent(event)
+        self.emphasis.to(1)
+
+    def leaveEvent(self, event):
+        self.emphasis.to(0)
+        super().leaveEvent(event)
 
     def _track_bounds(self) -> tuple[float, float]:
         left = self.SIDE_PADDING
@@ -270,9 +283,10 @@ class SeekSlider(QSlider):
         left, right = self._track_bounds()
         width = max(1.0, right - left)
         center_y = self.height() / 2.0
-        track_top = center_y - self.track_height / 2.0
-        track_rect = QRectF(left, track_top, width, self.track_height)
-        track_radius = self.track_height / 2.0
+        height = self.track_height * (.72 + .28*self.emphasis.value)
+        track_top = center_y - height / 2.0
+        track_rect = QRectF(left, track_top, width, height)
+        track_radius = height / 2.0
 
         # Draw a single dark capsule as the unplayed region. No border, frame,
         # groove subcontrol or native style element is involved.
@@ -299,7 +313,7 @@ class SeekSlider(QSlider):
 
         if handle_x > left:
             fill_rect = QRectF(
-                left, track_top, max(0.1, handle_x - left), self.track_height
+                left, track_top, max(0.1, handle_x - left), height
             )
             gradient = QLinearGradient(left, center_y, right, center_y)
             gradient.setColorAt(0.0, QColor("#e4c900"))
@@ -309,7 +323,7 @@ class SeekSlider(QSlider):
 
         # Dark outer ring gives the yellow thumb clear contrast without a
         # rectangular focus frame; hover/drag simply adds a lighter inner face.
-        outer_radius = self.handle_radius + (1.0 if self.underMouse() else 0.0)
+        outer_radius = self.handle_radius + self.emphasis.value
         painter.setBrush(QColor("#19191c"))
         painter.drawEllipse(
             QRectF(

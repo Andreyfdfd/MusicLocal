@@ -431,7 +431,9 @@ class TracksPage(QWidget):
         if title is not None:
             _ui.set_text(self.title, "setText", title) if self.kind == "tracks" else _ui.unbind_text(self.title, title)
             if self.kind in ("artists", "genres"):
-                self.header.set_art(motif(self.kind, title, 76))
+                art = motif(self.kind, title, 108)
+                self.header.set_art(art)
+                self.header.illuminate(art)
         _ui.set_text(self.header.caption, "setText", caption) if self.kind == "tracks" else _ui.unbind_text(self.header.caption, caption)
         self.base_caption = caption
         self.local_search.blockSignals(True)
@@ -529,10 +531,16 @@ class AlbumDetails(TracksPage):
         self.info = info
         self.album_tracks = tracks
         self.album_query = PageQuery(self)
-        self.header.setMinimumHeight(198)
+        self.header.setMinimumHeight(212)
+        self.cover.artwork_ready.connect(self._illuminate)
+
+    def _illuminate(self):
+        self.header.illuminate(self.cover.pixmap())
 
     def load(self, album_id):
         self.album_id = album_id
+        self.cover.reset()
+        self.cover.show()
         show_collection_cat(self, False, self.track_list)
         self._available(False)
         self.track_list.set_tracks([])

@@ -345,6 +345,17 @@ class LiveLunarCat(CatIllustration):
 
 
 
+    def notice_favorite(self):
+        from .visual_preferences import enabled
+        if (self.isVisible() and self.motion and self.game_phase < 0
+                and self.reaction_mood == "idle" and enabled(self, "lunar_cat_interaction")
+                and enabled(self, "lunar_cat_animation")):
+            self.reaction_started = time.monotonic()
+            self.reaction_until = self.reaction_started + .82
+            self.reaction_gaze = -.7
+            self.reaction_mood = "curious"
+            self.update()
+
     def react_to_click(self, x):
         from .visual_preferences import enabled
         if not enabled(self, "lunar_cat_interaction") or not enabled(self, "lunar_cat_animation"):

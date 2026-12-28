@@ -16,6 +16,7 @@ from PyQt6.QtWidgets import (
 )
 
 from . import lunar_flow as flow
+from .motion import Channel, mode
 from .genre_art import genre_art
 from .formatting import format_ms
 from .startup import ResultTask
@@ -391,6 +392,7 @@ class EntryDelegate(QStyledItemDelegate):
         painter.save()
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+        painter.setOpacity(.72 + .28*self.view.reveal.value)
         if entry.heading:
             self._text(painter, rect.adjusted(10, 0, 0, 0), entry.title, 15, flow.ACCENT, True)
         elif entry.kind == "more":
@@ -411,16 +413,28 @@ class EntryDelegate(QStyledItemDelegate):
         hover = bool(option.state & QStyle.StateFlag.State_MouseOver)
         # LUNAR_INTERACTION_STANDARD_10B
         focused = bool(option.state & QStyle.StateFlag.State_HasFocus)
-        background = "#2d2717" if playing else "#302b1b" if selected else flow.SURFACE_HOVER if hover else flow.SURFACE if card else flow.BG
-        border = flow.ACCENT if focused else "#75602b" if playing or selected else "#45454d" if hover else flow.BORDER if card else background
-        painter.setBrush(QColor(background))
-        painter.setPen(QColor(border))
-        radius = flow.RADIUS["card"] if card else flow.RADIUS["control"]
-        painter.drawRoundedRect(QRectF(rect).adjusted(.5, .5, -.5, -.5), radius, radius)
+        background = flow.SURFACE if card else flow.BG
+        if playing or selected:
+            from PyQt6.QtGui import QLinearGradient
+            brush = QLinearGradient(QPointF(rect.topLeft()), QPointF(rect.topRight()))
+            brush.setColorAt(0, QColor(flow.EXPERIENCE["color"]["warm"] if playing else "#29282d"))
+            brush.setColorAt(1, QColor("#1b1a1e"))
+            painter.setBrush(brush)
+        else:
+            painter.setBrush(QColor(background))
+        painter.setPen(QPen(QColor(flow.ACCENT), 1) if focused else Qt.PenStyle.NoPen)
+        radius = flow.RADIUS["card"] if card else flow.EXPERIENCE["radius"]["row"]
+        surface = QRectF(rect).adjusted(.5, .5, -.5, -.5)
+        painter.drawRoundedRect(surface, radius, radius)
+        if hover:
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor(246, 239, 222, round(7+14*self.view.hover.value)))
+            painter.drawRoundedRect(surface, radius, radius)
 
     def _art(self, painter, rect, entry, size):
         path = QPainterPath()
-        path.addRoundedRect(QRectF(rect), 8, 8)
+        radius = rect.width()/2 if entry.kind == "artists" else 14 if size >= 200 else 9
+        path.addRoundedRect(QRectF(rect), radius, radius)
         painter.save()
         painter.setClipPath(path)
         image = self.shelf.image(entry, size)
@@ -462,7 +476,9 @@ class EntryDelegate(QStyledItemDelegate):
         if entry.kind == "albums":
             self._surface(painter, rect, option, card=True)
             art = self.album_art_rect(rect)
-            self._art(painter, art, entry, 256)
+            amount = self.view.hover.value if option.state & QStyle.StateFlag.State_MouseOver else 0
+            lift = round(amount*4)
+            self._art(painter, art.translated(0, -lift), entry, 320)
             self._text(painter, QRect(rect.x()+10, art.bottom()+7, rect.width()-20, 25), entry.title, 17, flow.TEXT, True)
             self._text(painter, QRect(rect.x()+10, art.bottom()+33, rect.width()-20, 20), entry.subtitle, 13, flow.MUTED)
             if entry.album_count:
@@ -562,7 +578,7 @@ class EntryDelegate(QStyledItemDelegate):
                 painter.drawEllipse(
                     QPointF(art.right()-25, art.bottom()-25), 19, 19
                 )
-                flow.icon("play", flow.BG_DEEP).paint(
+                flow.icon("next", flow.BG_DEEP).paint(
                     painter,
                     QRect(art.right()-36, art.bottom()-36, 22, 22)
                 )
@@ -677,18 +693,9 @@ class EntryDelegate(QStyledItemDelegate):
         track = entry.track
         playing = track is not None and str(track.get("file_path", "")).casefold() == self.view.entry_model.playing
         self._surface(painter, rect, option, playing)
-        library_row = getattr(self.view, "lunar_tracks", False)
-
-        if library_row and not playing and not (
-            option.state & (
-                QStyle.StateFlag.State_Selected |
-                QStyle.StateFlag.State_MouseOver
-            )
-        ):
-            painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(QColor(flow.SURFACE))
-            painter.drawRoundedRect(QRectF(rect), 8, 8)
-
+        if not playing and not option.state & QStyle.StateFlag.State_MouseOver:
+            painter.setPen(QPen(QColor(255,255,255,10), 1))
+            painter.drawLine(rect.left()+69, rect.bottom(), rect.right()-10, rect.bottom())
         cover = QRect(rect.x() + 9, rect.y() + 7, 45, 45)
         self._art(painter, cover, entry, 64)
         hover = bool(option.state & QStyle.StateFlag.State_MouseOver)
@@ -696,7 +703,9 @@ class EntryDelegate(QStyledItemDelegate):
             painter.fillRect(cover.adjusted(4, 4, -4, -4), QColor(12, 12, 15, 208))
             flow.icon("play", flow.ACCENT if playing else flow.TEXT).paint(painter, cover.adjusted(10, 10, -10, -10))
         if playing:
-            painter.fillRect(QRect(rect.x() + 1, rect.y() + 13, 3, 32), QColor(flow.ACCENT))
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor(flow.ACCENT))
+            painter.drawRoundedRect(QRectF(rect.x()+1, rect.y()+15, 3, 28), 1.5, 1.5)
 
         x = cover.right() + 16
         tail = 150 if track else 156 if entry.detail else 12
@@ -707,7 +716,7 @@ class EntryDelegate(QStyledItemDelegate):
             QRect(x, rect.y() + 7, name_width, 23),
             entry.title,
             16,
-            flow.ACCENT if library_row and playing else flow.TEXT,
+            flow.ACCENT if playing else flow.TEXT,
             True,
             highlight=True
         )
@@ -722,6 +731,19 @@ class EntryDelegate(QStyledItemDelegate):
             favorite, menu = self.action_rects(rect)
             duration = format_ms(track.get("duration_ms") or 0)
             self._text(painter, QRect(favorite.x() - 55, rect.y() + 17, 47, 22), duration, 13, flow.MUTED)
+            amount = self.view.hover.value if hover else 0
+            if hover:
+                point = self.view.viewport().mapFromGlobal(QCursor.pos())
+                for action in (favorite, menu):
+                    if action.contains(point):
+                        painter.setPen(Qt.PenStyle.NoPen)
+                        painter.setBrush(QColor(255,255,255,round(25*amount)))
+                        painter.drawEllipse(action.adjusted(1,1,-1,-1))
+            if self.view.beat.value < 1 and self.view.beat_row == self.view.indexAt(rect.center()).row():
+                strength = self.view.beat.value
+                painter.setPen(QPen(QColor(255,223,0,round(180*(1-strength))),1.4))
+                painter.setBrush(Qt.BrushStyle.NoBrush)
+                painter.drawEllipse(QPointF(favorite.center()), 9+8*strength, 9+8*strength)
             glyph_color = flow.ACCENT if track.get("favorite") else flow.MUTED
             if track.get("favorite"):
                 lunar_heart(
@@ -736,6 +758,7 @@ class EntryDelegate(QStyledItemDelegate):
                     painter,
                     favorite.adjusted(7, 7, -7, -7)
                 )
+            painter.setOpacity(.56 + .44*amount)
             painter.setBrush(QColor(flow.MUTED))
             painter.setPen(Qt.PenStyle.NoPen)
             for offset in (-5, 0, 5):
@@ -783,6 +806,10 @@ class EntryView(QListView):
     def __init__(self, shelf, *, cards=False, tall=False, cell_width=190):
         super().__init__()
         self._consumed = False
+        self.hot_row = self.beat_row = -1
+        self.hover = Channel(self, self._update_hot)
+        self.beat = Channel(self, self._update_beat, 1)
+        self.reveal = Channel(self, self._update_list, 1)
         self.cards = cards
         self.tall = tall
         self.cell_width = cell_width
@@ -811,12 +838,43 @@ class EntryView(QListView):
                                  if index.data(Qt.ItemDataRole.UserRole).kind == "more" else None)
         shelf.changed.connect(self._update_visible)
 
+    def _update_list(self, _):
+        self.viewport().update()
+
+    def _update_hot(self, _):
+        if self.hot_row >= 0:
+            self.viewport().update(self.visualRect(self.entry_model.index(self.hot_row)))
+
+    def _update_beat(self, _):
+        if self.beat_row >= 0:
+            self.viewport().update(self.visualRect(self.entry_model.index(self.beat_row)))
+
+    def leaveEvent(self, event):
+        self.hot_row = -1
+        self.hover.stop()
+        self.viewport().unsetCursor()
+        super().leaveEvent(event)
+
     def count(self):
         return self.entry_model.rowCount()
 
     def entries(self, entries, query=""):
         self.entry_delegate.query = re.compile(re.escape(query), re.IGNORECASE) if query else None
+        scroll = self.verticalScrollBar()
+        offset = scroll.value()
+        top = self.indexAt(self.viewport().rect().topLeft())
+        anchor = top.data(Qt.ItemDataRole.UserRole)
+        delta = self.visualRect(top).top() if top.isValid() else 0
+        self.hot_row = self.beat_row = -1
         self.entry_model.reset(entries)
+        if offset and anchor and anchor.track and not self.cards:
+            positions = self.entry_model.rows_by_id.get(anchor.track.get("id"))
+            if positions:
+                self.doItemsLayout()
+                rect = self.visualRect(self.entry_model.index(positions[0]))
+                scroll.setValue(scroll.value() + rect.top()-delta)
+        if self.isVisible() and self.count():
+            self.reveal.to(1, "reveal", restart=0)
         if not self.cards:
             self.setUniformItemSizes(not any(entry.heading or entry.kind == "more" for entry in self.entry_model.entries))
 
@@ -871,6 +929,10 @@ class EntryView(QListView):
         point = event.position().toPoint()
         index = self.indexAt(point)
         entry = index.data(Qt.ItemDataRole.UserRole)
+        if index.row() != self.hot_row:
+            self.hot_row = index.row()
+            if entry:
+                self.hover.to(1, restart=0)
         if entry and not self.cards:
             rect = self.visualRect(index).adjusted(0, 1, -2, -2)
             _, target = self.entry_delegate.artist_target(rect, entry)
@@ -917,6 +979,9 @@ class EntryView(QListView):
                 self.setCurrentIndex(index)
                 self._consumed = True
                 if favorite.contains(point):
+                    if mode(self) == "full":
+                        self.beat_row = index.row()
+                        self.beat.to(1, "reveal", restart=0)
                     self.favorite.emit(entry)
                 else:
                     self.menu.emit(entry, event.globalPosition().toPoint())
@@ -1015,6 +1080,7 @@ class SectionHeader(flow.LunarHero):
     def __init__(self, title, caption="", kind="tracks"):
         super().__init__(moon=False, ink_strength=0.30)
         self.kind = kind
+        self._banner_moon = QPixmap(str(flow.MOON_PATH)) if kind == "albums" else QPixmap()
         self.setObjectName("LunarLibraryHeader")
         if kind == "favorites":
             self.setMinimumHeight(218)
@@ -1043,12 +1109,19 @@ class SectionHeader(flow.LunarHero):
         self.actions = QHBoxLayout()
         self.actions.setSpacing(8)
         self.row.addLayout(self.actions)
+        if kind in ("artists", "genres", "history"):
+            self.title.setStyleSheet("font-size: 37px; font-weight: 700; background: transparent")
+            self.row.removeItem(self.actions)
+            copy.addLayout(self.actions)
+            self.actions.setAlignment(Qt.AlignmentFlag.AlignLeft)
+            self.row.addSpacing(128)
 
         # LUNAR_TRACKS_REFINEMENT
         if kind == "tracks":
             self.setMinimumHeight(180)
             self._ink_strength = 0.38
             self._track_moon = QPixmap(str(flow.MOON_PATH))
+            self.row.addSpacing(166)
 
             self.title.setStyleSheet(
                 "font-size: 36px;"
@@ -1068,7 +1141,7 @@ class SectionHeader(flow.LunarHero):
 
             self.row.removeItem(self.actions)
             copy.addLayout(self.actions)
-            self.actions.addStretch(1)
+            self.actions.setAlignment(Qt.AlignmentFlag.AlignLeft)
 
         if kind == "albums":
             self.setMinimumHeight(178)
@@ -1078,7 +1151,7 @@ class SectionHeader(flow.LunarHero):
             copy.insertWidget(0, eyebrow)
             self.row.removeItem(self.actions)
             copy.addLayout(self.actions)
-            self.actions.addStretch(1)
+            self.actions.setAlignment(Qt.AlignmentFlag.AlignLeft)
 
         if kind == "favorites":
             self.setMinimumHeight(218)
@@ -1104,7 +1177,7 @@ class SectionHeader(flow.LunarHero):
 
             self.row.removeItem(self.actions)
             copy.addLayout(self.actions)
-            self.actions.addStretch(1)
+            self.actions.setAlignment(Qt.AlignmentFlag.AlignLeft)
 
             self.row.addSpacing(185)
 
@@ -1114,6 +1187,7 @@ class SectionHeader(flow.LunarHero):
 
     def set_art(self, pixmap):
         self.art.setPixmap(pixmap)
+        self._moon = QPixmap() if self.kind == "artists" else self._moon
         self.art.setVisible(not pixmap.isNull())
 
     def paintEvent(self, event):
@@ -1179,7 +1253,7 @@ class SectionHeader(flow.LunarHero):
             painter.rotate(-12)
             painter.setBrush(QColor("#151518"))
             painter.drawRoundedRect(QRectF(-85,-51,91,102),5,5)
-            moon = QPixmap(str(flow.MOON_PATH))
+            moon = self._banner_moon
             if not moon.isNull():
                 painter.drawPixmap(QRect(-73,-39,67,67), moon)
             painter.end()

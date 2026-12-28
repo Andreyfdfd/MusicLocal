@@ -6325,7 +6325,7 @@ class PlayerBar(QFrame):
 
         left.setSpacing(12)
 
-        self.cover = AsyncCover(68, 14)
+        self.cover = AsyncCover(72 if lunar else 68, 14)
 
         left.addWidget(self.cover)
 
@@ -6409,7 +6409,7 @@ class PlayerBar(QFrame):
 
         controls = QHBoxLayout()
 
-        controls.setSpacing(7)
+        controls.setSpacing(11 if lunar else 7)
 
         controls.addStretch()
 
@@ -7659,7 +7659,12 @@ class MainWindow(QMainWindow):
 
             self.search_header.layout().setContentsMargins(lunar_flow.SPACE["gutter"], 0, lunar_flow.SPACE["gutter"], 0)
 
-            self.search_header.edit.setFixedHeight(38)
+            self.search_header.edit.setFixedHeight(40)
+            self.search_header.edit.setMaximumWidth(820)
+            self.search_header.edit.setPlaceholderText(_lunar_ui_tr("Поиск по медиатеке"))
+            hint = QLabel("Ctrl  +  F", objectName="SearchHint")
+            self.search_header.layout().addWidget(hint)
+            self.search_header.layout().addStretch(1)
 
             self.search_header.edit.addAction(lunar_flow.icon("search"), QLineEdit.ActionPosition.LeadingPosition)
 
@@ -7823,7 +7828,7 @@ class MainWindow(QMainWindow):
 
         if self._lunar:
 
-            cover = AsyncCover(lunar_flow.LAYOUT["listening_cover_size"], lunar_flow.RADIUS["hero"])
+            cover = AsyncCover(640, 24)
 
             self.now_playing_page = listening_view.ListeningPage(cover)
 
@@ -7833,7 +7838,7 @@ class MainWindow(QMainWindow):
 
             self._cover_transition = listening_view.CoverTransition(central)
 
-            self.stack.currentChanged.connect(self._cover_transition.cancel)
+            self.stack.currentChanged.connect(lambda _: self._cover_transition.page_changed(self))
 
         else:
 
@@ -8051,7 +8056,7 @@ class MainWindow(QMainWindow):
 
         self.album_page = collection_pages.AlbumDetails(
 
-            shelf, self._track_menu, AsyncCover(156, 12), fetch_album_info, fetch_album_tracks
+            shelf, self._track_menu, AsyncCover(176, 14), fetch_album_info, fetch_album_tracks
 
         )
 
@@ -10455,11 +10460,18 @@ class MainWindow(QMainWindow):
 
     def show_album(self, album_id: int) -> None:
 
+        if self._lunar:
+            transition = self._cover_transition
+            transition.album_snapshot = transition.album_origin(self.album_grid.items, album_id)
         self.album_page.load(album_id)
 
         self.album_page.track_list.set_playing_path(self.current_path)
 
         self.stack.setCurrentWidget(self.album_page)
+        if self._lunar and transition.album_snapshot:
+            image, rect, _ = transition.album_snapshot
+            target = self.album_page.cover
+            transition.travel(image, rect, transition._bounds(target), target)
 
         self.sidebar.set_active(self.sidebar.btn_collection if self._lunar else None)
 
@@ -11930,6 +11942,8 @@ class MainWindow(QMainWindow):
                 button.blockSignals(False)
 
         if self._lunar:
+            if value and updated and self._lunar_motion == "full":
+                self.overview.live_cat.notice_favorite()
             for tracks in self._mix_groups.values():
                 for track in tracks:
                     if track.get("id") in updated:
