@@ -26,6 +26,16 @@
     "track_row_height": 72
   },
   "lunar_flow": {
+    "experience": {
+      "candidate": "2.1",
+      "color": {"stage": "#101014", "warm": "#302618", "rail": "#141418", "subtle": "#242429", "signal": "#ffe761"},
+      "layers": {"base": 0, "selection": 1, "content": 2, "feedback": 3, "morph": 4, "modal": 5},
+      "type": {"feature": 48, "compact": 32, "section": 24, "row": 16, "detail": 13},
+      "radius": {"art": 18, "row": 12, "pill": 20},
+      "layout": {"scene": 360, "wideScene": 424, "compactScene": 222, "wide": 1780, "short": 620, "action": 36, "icon": 20},
+      "motion": {"press": 90, "focus": 150, "reveal": 210, "page": 250, "morph": 360, "spring": 0.9},
+      "curves": {"settle": "outCubic", "travel": "inOutCubic", "spring": "outBack"}
+    },
     "spacing": { "small": 8, "medium": 16, "large": 24, "gutter": 32, "hero_inset": 40 },
     "radius": { "control": 10, "card": 16, "hero": 22 },
     "type": { "family": "Segoe UI", "display": 60, "display_compact": 46, "section": 22, "body": 14, "caption": 12 },
@@ -36,7 +46,7 @@
       "player_wing_width": 324, "listening_cover_size": 384, "listening_cover_min": 240,
       "lyrics_width": 360, "lyrics_width_min": 300
     },
-    "motion": { "frame_ms": 16, "control_ms": 150, "navigation_ms": 200, "page_ms": 230, "impulse_ms": 880, "impulse_limit": 3 },
+    "motion": { "frame_ms": 16, "control_ms": 150, "navigation_ms": 200, "page_ms": 250, "impulse_ms": 880, "impulse_limit": 3 },
     "wave": { "ink": "#ad831d", "lines": 19, "stroke": 0.85, "sample_gap": 9 }
   }
 }

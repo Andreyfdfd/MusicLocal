@@ -8,6 +8,8 @@ _COLORS = _TOKENS["colors"]
 _DIMENSIONS = _TOKENS["dimensions"]
 LUNAR = _TOKENS["lunar_flow"]
 
+EXPERIENCE = LUNAR["experience"]
+
 SIDEBAR_WIDTH = _DIMENSIONS["sidebar_width"]
 BOTTOM_PLAYER_HEIGHT = _DIMENSIONS["bottom_player_height"]
 ALBUM_CARD_WIDTH = _DIMENSIONS["album_card_width"]

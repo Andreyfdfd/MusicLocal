@@ -539,7 +539,7 @@ class EntryDelegate(QStyledItemDelegate):
                 painter,
                 QRect(rect.x()+15, rect.bottom()-29,
                       rect.width()-30, 21),
-                entry.subtitle, 14, ink
+                entry.subtitle, 14, flow.MUTED
             )
             return
         if entry.kind == "artists":
@@ -659,7 +659,7 @@ class EntryDelegate(QStyledItemDelegate):
             self._text(
                 painter,
                 QRect(x, rect.y()+35, text_width, 22),
-                entry.subtitle, 14, flow.MUTED
+                entry.subtitle, 14, ink
             )
 
             self._text(
