@@ -382,64 +382,72 @@ class StardustLayer(QWidget):
         if not dirty.isEmpty():
             self.update(dirty)
 
+    def _sprite(self, radius, alpha, tail, mode, ratio):
+        from PyQt6.QtGui import QLinearGradient, QPixmap
+        image = QPixmap(round(28*ratio), round(32*ratio))
+        image.setDevicePixelRatio(ratio)
+        image.fill(Qt.GlobalColor.transparent)
+        p = QPainter(image)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        x, y = 6, 25
+        p.setOpacity(1.0)
+
+        if mode == "full":
+            # A short, tapered golden meteor trail.
+            gradient = QLinearGradient(
+                QPointF(x, y),
+                QPointF(x+tail*.65, y-tail)
+            )
+
+            head = QColor("#d4b52c")
+            head.setAlphaF(alpha*.85)
+
+            tip = QColor("#d4b52c")
+            tip.setAlphaF(0.0)
+
+            gradient.setColorAt(0.0, head)
+            gradient.setColorAt(1.0, tip)
+
+            from PyQt6.QtGui import QBrush
+
+            pen = QPen(QBrush(gradient), .9)
+
+            pen.setCapStyle(
+                Qt.PenCapStyle.RoundCap
+            )
+
+            p.setPen(pen)
+
+            p.drawLine(
+                QPointF(x, y),
+                QPointF(x+tail*.65, y-tail)
+            )
+
+        # The star head remains a small, recognizable
+        # four-point shape rather than a single pixel.
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor("#e7ca5e"))
+
+        p.setOpacity(min(.75, alpha+.12))
+
+        star(p, x, y, radius)
+
+        p.end()
+        return image
+
     def paintEvent(self, event):
-        from PyQt6.QtGui import QLinearGradient
-
+        ratio = self.devicePixelRatioF()
+        mode = getattr(self.window_ref, "_lunar_motion", "full")
+        if getattr(self, "_sprite_key", None) != (mode, ratio):
+            self._sprite_key = mode, ratio
+            self._sprites = [self._sprite(r, a, tail, mode, ratio)
+                             for _, _, r, _, a, tail in self.points]
         p = QPainter(self)
-
-        p.setRenderHint(
-            QPainter.RenderHint.Antialiasing
-        )
-
-        mode = getattr(
-            self.window_ref,
-            "_lunar_motion",
-            "full"
-        )
-
-        for x, y, radius, alpha, tail in self.safe_points:
-            p.setOpacity(1.0)
-
-            if mode == "full":
-                # A short, tapered golden meteor trail.
-                gradient = QLinearGradient(
-                    QPointF(x, y),
-                    QPointF(x+tail*.65, y-tail)
-                )
-
-                head = QColor("#d4b52c")
-                head.setAlphaF(alpha*.85)
-
-                tip = QColor("#d4b52c")
-                tip.setAlphaF(0.0)
-
-                gradient.setColorAt(0.0, head)
-                gradient.setColorAt(1.0, tip)
-
-                from PyQt6.QtGui import QBrush
-
-                pen = QPen(QBrush(gradient), .9)
-
-                pen.setCapStyle(
-                    Qt.PenCapStyle.RoundCap
-                )
-
-                p.setPen(pen)
-
-                p.drawLine(
-                    QPointF(x, y),
-                    QPointF(x+tail*.65, y-tail)
-                )
-
-            # The star head remains a small, recognizable
-            # four-point shape rather than a single pixel.
-            p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(QColor("#e7ca5e"))
-
-            p.setOpacity(min(.75, alpha+.12))
-
-            star(p, x, y, radius)
-
+        p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+        area = event.rect()
+        for (x, y, *_), image in zip(self.safe_points, self._sprites):
+            if area.intersects(QRect(int(x)-6, int(y)-25, 30, 34)):
+                p.drawPixmap(QPointF(x-6, y-25), image)
         p.end()
 
 
@@ -466,7 +474,15 @@ class LunarInteraction(QObject):
 
         self.schedule_refresh()
 
+    def shutdown(self):
+        QApplication.instance().removeEventFilter(self)
+        self.refresh_timer.stop()
+        self.stardust.timer.stop()
+        self.touch.clear()
+
     def schedule_refresh(self, *args):
+        if self.window_ref._closing:
+            return
         self.stardust.hide()
         self.refresh_timer.start()
 

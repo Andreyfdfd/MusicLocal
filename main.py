@@ -7459,14 +7459,10 @@ class MainWindow(QMainWindow):
 
         QApplication.instance().installEventFilter(self)
 
-        apply_stylesheet(self)
-
+        extra = (lunar_flow.stylesheet() + listening_view.stylesheet()
+                 + collection_design.stylesheet()) if self._lunar else ""
+        apply_stylesheet(self, extra)
         if self._lunar:
-
-            self.setStyleSheet(self.styleSheet() + lunar_flow.stylesheet() + listening_view.stylesheet()
-
-                               + collection_design.stylesheet())
-
             self._set_lunar_motion(self._lunar_motion)
 
         self._load_saved_view_state()
@@ -8257,6 +8253,8 @@ class MainWindow(QMainWindow):
             dialog.setText(_lunar_ui_tr("Переместить файл в корзину?"))
             dialog.setInformativeText(f"{track['track_name']}\n{path}")
             dialog.setStandardButtons(QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel)
+            dialog.button(QMessageBox.StandardButton.Yes).setText(_lunar_ui_tr("В корзину"))
+            dialog.button(QMessageBox.StandardButton.Cancel).setText(_lunar_ui_tr("Отмена"))
             dialog.setDefaultButton(QMessageBox.StandardButton.Cancel)
             if dialog.exec() != QMessageBox.StandardButton.Yes:
                 return
@@ -12233,6 +12231,8 @@ class MainWindow(QMainWindow):
         self._closing = True
 
         QApplication.instance().removeEventFilter(self)
+        self._lunar_interaction.shutdown()
+        self.stack.set_transition_duration(0)
 
         self._cancel_play_request()
 

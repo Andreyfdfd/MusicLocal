@@ -57,11 +57,15 @@ class CoverTransition(QLabel):
         self.setScaledContents(True)
         self._geometry = _animation(self, b"geometry", self)
         self._geometry.finished.connect(self.cancel)
+        self._follow = QTimer(self)
+        self._follow.setSingleShot(True)
+        self._follow.timeout.connect(self._retarget)
         self._target = None
         self.hide()
 
     def cancel(self):
         self._geometry.stop()
+        self._follow.stop()
         if self._target is not None:
             self._target.removeEventFilter(self)
             self._target.setGraphicsEffect(None)
@@ -124,10 +128,20 @@ class CoverTransition(QLabel):
             self.fly(old.cover, window.player_bar.cover)
         elif old is window.album_page and current is window.album_grid and self.album_snapshot:
             image, rect, size = self.album_snapshot
-            if current.items.viewport().size() == size:
-                self.travel(image, self._bounds(old.cover), rect)
-            else:
-                self.cancel()
+            view = current.items
+            if view.viewport().size() != size:
+                index = view.currentIndex()
+                entry = index.data(Qt.ItemDataRole.UserRole)
+                if entry is None or entry.key != old.album_id:
+                    self.cancel()
+                    return
+                view.doItemsLayout()
+                local = view.entry_delegate.album_art_rect(view.visualRect(index).adjusted(0, 1, -10, -10))
+                if not view.viewport().rect().contains(local):
+                    self.cancel()
+                    return
+                rect = local.translated(self._bounds(view.viewport()).topLeft())
+            self.travel(image, self._bounds(old.cover), rect)
         elif current is not window.now_playing_page:
             self.cancel()
 
@@ -135,7 +149,7 @@ class CoverTransition(QLabel):
 
     def eventFilter(self, watched, event):
         if watched is self._target and event.type() in (QEvent.Type.Move, QEvent.Type.Resize):
-            QTimer.singleShot(0, self._retarget)
+            self._follow.start(0)
         return False
 
     def _retarget(self):
@@ -475,6 +489,9 @@ class ListeningPage(QWidget):
         if self.title.property("titleSize") != title_size:
             self.title.setProperty("titleSize", title_size)
             self.title.setStyleSheet(f"font-size: {title_size}px")
+        for button, text in ((self.artist, self._artist_name), (self.album, self._album_name)):
+            available = min(button.maximumWidth(), space-size-2*inset-self._stage_row.spacing()) - 56
+            button.setText(button.fontMetrics().elidedText(text, Qt.TextElideMode.ElideRight, max(40, available)))
         if show_lyrics and self.isVisible():
             self.lyrics.follow(self._position, force=True)
 
@@ -565,6 +582,7 @@ class ListeningPage(QWidget):
         self.artist.setToolTip(self._artist_name)
         self.artist.setVisible(bool(track))
         album = safe_text((track or {}).get("album"), "Без названия")
+        self._album_name = album
         self.album.setText(album)
         self.album.setToolTip(f"Открыть альбом «{album}»")
         self.add.setEnabled(bool(track and track.get("id")))

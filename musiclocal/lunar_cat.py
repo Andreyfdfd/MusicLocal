@@ -19,7 +19,7 @@ class CatIllustration(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
 
-        self.setMinimumHeight(190)
+        self.setMinimumHeight(80)
         self.setMaximumHeight(310)
 
         self.motion = True
@@ -455,7 +455,7 @@ class LunarCat(QWidget):
 
         self.illustration = CatIllustration(self)
         self.illustration.variant = variant
-        layout.addWidget(self.illustration, 1)
+        layout.addWidget(self.illustration, 3)
 
         heading = _ui.bind(QLabel(title), title)
         heading.setAlignment(Qt.AlignmentFlag.AlignCenter)

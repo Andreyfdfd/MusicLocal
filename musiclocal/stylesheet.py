@@ -3,7 +3,7 @@
 from .design import ACCENT, ACCENT_HOVER, ACCENT_PRESSED, BG, BORDER, DIM, SURFACE_ACTIVE, SURFACE_HOVER, TEXT
 
 
-def apply_stylesheet(window) -> None:
+def apply_stylesheet(window, extra="") -> None:
     window.setStyleSheet(
         f"""
         QWidget {{
@@ -512,5 +512,5 @@ def apply_stylesheet(window) -> None:
         #SearchField:disabled {{ color: #686871; background: #202024; }}
         #CollectionList::item:selected:hover {{ background: {SURFACE_ACTIVE}; color: {ACCENT}; }}
         QMenu::item:selected {{ background: #2c2c2f; color: {ACCENT}; }}
-        """
+        """ + extra
     )

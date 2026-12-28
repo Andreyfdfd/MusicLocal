@@ -81,7 +81,7 @@ def set_language(language):
             if widget.isVisible():
                 widget.update()
 
-CATALOG.update({"Поиск по медиатеке": "Search library", "Удалить файл": "Delete file", "Переместить файл в корзину?": "Move this file to the Recycle Bin?"})
+CATALOG.update({"В корзину": "Move to bin", "Поиск по медиатеке": "Search library", "Удалить файл": "Delete file", "Переместить файл в корзину?": "Move this file to the Recycle Bin?"})
 
 # LUNAR_LOCALIZATION_324
 CATALOG.update({'Папка музыки': 'Music folder', 'Профиль': 'Profile', 'Данные профиля': 'Profile data', 'Локальный режим': 'Local mode', '●  offline · локальный режим': '●  offline · local mode', 'Очередь': 'Queue', 'Воспроизведение / пауза': 'Play / Pause', 'Предыдущий трек': 'Previous track', 'Следующий трек': 'Next track', 'Случайный порядок': 'Shuffle', 'Повтор: выключен': 'Repeat: off', 'Повтор: очередь': 'Repeat: queue', 'Повтор: один трек': 'Repeat: one track', 'Повтор': 'Repeat'})

@@ -10,6 +10,8 @@ TIMES = EXPERIENCE["motion"]
 
 def mode(widget):
     window = widget.window()
+    if window.windowType() == Qt.WindowType.Popup and window.parentWidget():
+        window = window.parentWidget().window()
     return getattr(window, "_lunar_motion", getattr(window.parentWidget(), "_lunar_motion", "full"))
 
 

@@ -38,16 +38,8 @@ class LunarToggle(QAbstractButton):
 
         self.position = 0.0
 
-        self.animation = QVariantAnimation(self)
-        self.animation.setDuration(145)
-
-        self.animation.setEasingCurve(
-            QEasingCurve.Type.OutCubic
-        )
-
-        self.animation.valueChanged.connect(
-            self._animate
-        )
+        from .motion import Channel
+        self.animation = Channel(self, self._animate)
 
         self.toggled.connect(self._changed)
 
@@ -59,25 +51,7 @@ class LunarToggle(QAbstractButton):
         self.update()
 
     def _changed(self,checked):
-        target = float(checked)
-
-        self.animation.stop()
-
-        mode = getattr(
-            self.window(),"_lunar_motion","full"
-        )
-
-        if not self.isVisible() or mode != "full":
-            self.position = target
-            self.update()
-            return
-
-        self.animation.setStartValue(
-            self.position
-        )
-
-        self.animation.setEndValue(target)
-        self.animation.start()
+        self.animation.to(float(checked), "focus", spring=True)
 
     def enterEvent(self,event):
         self.update()
@@ -88,7 +62,7 @@ class LunarToggle(QAbstractButton):
         super().leaveEvent(event)
 
     def hideEvent(self,event):
-        self.animation.stop()
+        self.animation.settle()
         self.position = float(self.isChecked())
         super().hideEvent(event)
 

@@ -4,6 +4,7 @@ from . import ui_language as _ui
 from contextlib import closing
 from .formatting import format_ms
 
+from PyQt6 import sip
 from PyQt6.QtCore import QObject, QThreadPool, QTimer, pyqtSignal
 from PyQt6.QtWidgets import QComboBox, QHBoxLayout, QLabel, QLineEdit, QStackedWidget, QVBoxLayout, QWidget
 
@@ -26,7 +27,7 @@ class PageQuery(QObject):
         self.active = task
 
         def finish(data, error):
-            if self.active is task:
+            if not sip.isdeleted(self) and self.active is task:
                 self.active = None
                 receive(data, error)
 
@@ -637,7 +638,7 @@ class GridPage(QWidget):
             self.random_album_button.setEnabled(self.collection_ready and not self.collection_error and any(e.album_count for e in shown))
         self.header.caption.setText(f"Найдено {len(shown)} из {len(self.data)}" if query else f"В медиатеке · {len(self.data)}")
         if self.kind == "albums" and not query:
-            self.header.caption.setText(f"Каждый альбом — отдельная история. · {len(self.data)} альбомов")
+            self.header.caption.setText(f"В медиатеке · {len(self.data)}")
         _ui.set_text(self.empty, 'setText', "Ничего не найдено. Измените запрос." if query else "Раздел пока пуст.")
         self.empty.setVisible(not shown)
 

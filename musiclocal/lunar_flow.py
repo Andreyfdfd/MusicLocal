@@ -171,6 +171,7 @@ class LunarHero(QFrame):
 
     def set_motion(self, mode):
         self._motion = mode
+        self._frame = None
         self._pulses.clear()
         self.sync_timer()
         self.update()
@@ -195,6 +196,7 @@ class LunarHero(QFrame):
         while self._pulses and now - self._pulses[0][2] >= lifetime:
             self._pulses.popleft()
         self.sync_timer()
+        self._frame = None
         self.update()
 
     def set_mix_playing(self, playing):
@@ -212,7 +214,7 @@ class LunarHero(QFrame):
         self._timer.stop()
         self._pulses.clear()
         self._stage_key = None
-        self._stage = None
+        self._stage = self._frame = None
         super().hideEvent(event)
 
     def pulse(self, position):
@@ -251,14 +253,21 @@ class LunarHero(QFrame):
             if self.feature:
                 experience.orbit(static, w, h)
             static.end()
-        painter.drawPixmap(0, 0, self._stage)
-        self.paint_ambient(painter, w, h)
-        if not self._moon.isNull():
-            size = h * (1.21 if self.feature else 1.04)
-            painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_Screen)
-            painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
-            painter.drawPixmap(QRectF(w * .793 - size / 2, h * .47 - size / 2, size, size),
-                               self._moon, QRectF(self._moon.rect()))
+            self._frame = None
+        # Stardust and child invalidations can request several paints per wave tick.
+        if self._frame is None:
+            self._frame = QPixmap(self._stage)
+            frame = QPainter(self._frame)
+            frame.setRenderHint(QPainter.RenderHint.Antialiasing)
+            self.paint_ambient(frame, w, h)
+            if not self._moon.isNull():
+                size = h * (1.21 if self.feature else 1.04)
+                frame.setCompositionMode(QPainter.CompositionMode.CompositionMode_Screen)
+                frame.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+                frame.drawPixmap(QRectF(w*.793-size/2, h*.47-size/2, size, size),
+                                 self._moon, QRectF(self._moon.rect()))
+            frame.end()
+        painter.drawPixmap(0, 0, self._frame)
         painter.restore()
         painter.strokePath(shell, QPen(QColor(255, 255, 255, 12), 1))
         painter.end()
@@ -283,7 +292,7 @@ class LunarHero(QFrame):
 def paint_wave(painter, w, h, *, phase=0, ink_strength=1, mix_gain=0, pulses=(), spread=1):
     count = WAVE["lines"]
     # Catmull-Rom segments follow both harmonics without per-pixel Python loops.
-    steps = max(22, math.ceil(w / (22 if pulses else 88)))
+    steps = max(22, math.ceil(w / (20 if pulses else 110)))
     for strand in range(count):
         layer = strand / (count - 1) - .5
         path = QPainterPath()
@@ -444,6 +453,13 @@ class LunarOverview(QWidget):
         self._mix_genres.setContentsMargins(0, 0, 0, 0)
         self._mix_genres.setSpacing(SPACE["small"])
         mix.addWidget(self._mix_strip)
+        from .settings_controls import LunarComboBox
+        self.mix_choice = LunarComboBox()
+        self.mix_choice.setAccessibleName("Lunar Mix")
+        self.mix_choice.activated.connect(
+            lambda index: self.mix_requested.emit(self.mix_choice.itemData(index)))
+        mix.addWidget(self.mix_choice)
+        self.mix_choice.hide()
         mix.addStretch()
         self._mix_strip.hide()
         self.set_mix_playing(self.resume.text() == _ui.tr("Пауза"))
@@ -540,9 +556,12 @@ class LunarOverview(QWidget):
                 button.setCheckable(True)
                 button.clicked.connect(lambda _, genre=key: self.mix_requested.emit(genre))
                 self._mix_buttons[key] = button
+        self.mix_choice.clear()
+        for key, name in lunar_mix.labels().items():
+            if key in counts:
+                self.mix_choice.addItem(_ui.tr(name), key)
         self._layout_mix_genres()
         self.select_mix(selected, self._mix_active)
-        self._mix_strip.setVisible(bool(counts))
 
     def set_mix_loading(self):
         self._mix_loading = True
@@ -550,12 +569,18 @@ class LunarOverview(QWidget):
         self.mix_play.setEnabled(True)
 
     def _layout_mix_genres(self):
-        columns = max(3, (self.width()-320)//128)
+        columns = max(3, (self.width()-340)//128)
+        overflow = len(self._mix_buttons) > columns
+        self.mix_choice.setVisible(overflow)
+        self._mix_strip.setVisible(bool(self._mix_buttons) and not overflow)
+        if overflow:
+            return
         for index, key in enumerate(key for key in lunar_mix.labels() if key in self._mix_buttons):
             self._mix_genres.addWidget(self._mix_buttons[key], index // columns, index % columns)
 
     def select_mix(self, selected, active):
         self._mix_selected = selected
+        self.mix_choice.setCurrentIndex(self.mix_choice.findData(selected))
         self._mix_active = active
         for key, button in self._mix_buttons.items():
             button.setChecked(key == selected)

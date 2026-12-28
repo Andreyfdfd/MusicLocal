@@ -292,9 +292,15 @@ class CoverShelf(QObject):
 
             task = ResultTask(read)
             self.pending[key] = task
-            task.signals.finished.connect(lambda image, _error: self._ready(key, image))
+            task.signals.art_key = key
+            task.signals.finished.connect(self._receive_image)
             QThreadPool.globalInstance().start(task, -2)
         return None
+
+    def _receive_image(self, image, error):
+        source = self.sender()
+        if source is not None:
+            self._ready(source.art_key, image)
 
     def _ready(self, key, image):
         self.pending.pop(key, None)
@@ -884,7 +890,7 @@ class EntryView(QListView):
         if self.cards and getattr(self, "lunar_albums_grid", False):
             width = max(160, self.viewport().width()-1)
             cell = width // max(1, min(6, width//230))
-            self.setGridSize(QSize(cell, min(cell, 300)+82))
+            self.setGridSize(QSize(cell, min(min(cell, 300)+82, max(220, self.viewport().height()-4))))
             return
 
         if self.cards and getattr(self, "lunar_genres_grid", False):
@@ -1097,12 +1103,15 @@ class SectionHeader(flow.LunarHero):
         self.row.addWidget(self.art)
         copy = QVBoxLayout()
         copy.setSpacing(4)
-        self.title = QLabel(title, objectName="LunarLibraryTitle")
+        from .visuals import ElidedLabel
+        self.title = ElidedLabel(title)
+        self.title.setObjectName("LunarLibraryTitle")
         _ui.bind(self.title, title)
-        self.title.setWordWrap(True)
-        self.caption = QLabel(caption, objectName="LunarLibraryCaption")
+        self.title.setTextFormat(Qt.TextFormat.PlainText)
+        self.caption = ElidedLabel(caption, flow.MUTED)
+        self.caption.setObjectName("LunarLibraryCaption")
         _ui.bind(self.caption, caption)
-        self.caption.setWordWrap(True)
+        self.caption.setTextFormat(Qt.TextFormat.PlainText)
         copy.addWidget(self.title)
         copy.addWidget(self.caption)
         self.row.addLayout(copy, 1)
@@ -1213,10 +1222,14 @@ class SectionHeader(flow.LunarHero):
             painter.drawEllipse(QPointF(0, 0), 62, 62)
 
             if not self._track_moon.isNull():
+                painter.save()
+                painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_Screen)
+                painter.setOpacity(.38)
                 painter.drawPixmap(
                     QRect(-48, -48, 96, 96),
                     self._track_moon
                 )
+                painter.restore()
 
             painter.setPen(Qt.PenStyle.NoPen)
             painter.setBrush(QColor(flow.ACCENT))
@@ -1255,6 +1268,7 @@ class SectionHeader(flow.LunarHero):
             painter.drawRoundedRect(QRectF(-85,-51,91,102),5,5)
             moon = self._banner_moon
             if not moon.isNull():
+                painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_Screen)
                 painter.drawPixmap(QRect(-73,-39,67,67), moon)
             painter.end()
 
@@ -1315,7 +1329,7 @@ def section_layout(widget):
 
 def stylesheet():
     return f"""
-        QFrame#LunarLibraryHeader {{background: {flow.BG_DEEP}; border: 1px solid {flow.BORDER}; border-radius: 16px;}}
+        QFrame#LunarLibraryHeader {{background: transparent; border: 0;}}
         QLabel#LunarLibraryTitle {{color: {flow.TEXT}; font-family: '{flow.TYPE["family"]}';
             font-size: 30px; font-weight: 650; background: transparent;}}
         QLabel#LunarLibraryCaption {{color: {flow.MUTED}; font-size: 14px; background: transparent;}}

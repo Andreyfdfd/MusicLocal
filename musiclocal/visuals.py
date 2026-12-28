@@ -422,6 +422,7 @@ class QueueComboBox(QComboBox):
         view.setGeometry(max(bounds.left(), min(origin.x(), bounds.right()) - width + 1),
                          max(bounds.top(), origin.y() - height), width, height)
         view.show()
+        view.reveal.to(1, "reveal", restart=0)
         view.setFocus()
         view.setCurrentIndex(view.entry_model.index(self.currentIndex()))
         view.scrollTo(view.currentIndex(), view.ScrollHint.PositionAtCenter)
