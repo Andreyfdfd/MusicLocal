@@ -600,6 +600,8 @@ class PlayerPlayButton(QToolButton):
     def __init__(self, parent=None):
         super().__init__(parent)
         self._playing = False
+        from .motion import Channel
+        self.blend = Channel(self, self._redraw)
         self.setFixedSize(54, 54)
         self.setObjectName("PlayerPlayButton")
         self.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
@@ -610,7 +612,11 @@ class PlayerPlayButton(QToolButton):
         playing = bool(playing)
         if self._playing != playing:
             self._playing = playing
+            self.blend.to(float(playing), "focus")
             self.update()
+
+    def _redraw(self, _):
+        self.update()
 
     def paintEvent(self, event) -> None:
         super().paintEvent(event)
@@ -621,10 +627,12 @@ class PlayerPlayButton(QToolButton):
         cx = self.width() / 2.0
         cy = self.height() / 2.0
 
-        if self._playing:
+        if self.blend.value:
+            painter.setOpacity(self.blend.value)
             painter.drawRoundedRect(QRectF(cx - 7, cy - 9, 5, 18), 1.5, 1.5)
             painter.drawRoundedRect(QRectF(cx + 2, cy - 9, 5, 18), 1.5, 1.5)
-        else:
+        if self.blend.value < 1:
+            painter.setOpacity(1-self.blend.value)
             triangle = QPainterPath()
             triangle.moveTo(cx - 5, cy - 10)
             triangle.lineTo(cx + 10, cy)
@@ -641,10 +649,23 @@ class PlayerFavoriteButton(QToolButton):
         super().__init__(parent)
         self.setFixedSize(38, 40)
         self.setObjectName("PlayerFavoriteButton")
+        from .motion import Channel
+        self.beat = Channel(self, self._redraw, 1)
+        self.clicked.connect(self._react)
         self.setCheckable(True)
         self.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setToolTip("Добавить в избранное")
+
+
+
+    def _react(self):
+        from .motion import mode
+        if mode(self) == "full":
+            self.beat.to(1, "reveal", spring=True, restart=.68)
+
+    def _redraw(self, _):
+        self.update()
 
     def paintEvent(self, event) -> None:
         super().paintEvent(event)
@@ -660,6 +681,9 @@ class PlayerFavoriteButton(QToolButton):
 
         cx = self.width() / 2.0
         cy = self.height() / 2.0
+        painter.translate(cx, cy)
+        painter.scale(self.beat.value, self.beat.value)
+        painter.translate(-cx, -cy)
         heart = QPainterPath()
         heart.moveTo(cx, cy + 10)
         heart.cubicTo(cx - 3, cy + 7, cx - 11, cy + 1, cx - 11, cy - 5)
@@ -807,7 +831,7 @@ class AnimatedStackedWidget(QStackedWidget):
     """QStackedWidget with a short, low-key fade-in when the visible page changes."""
 
     FADE_DURATION_MS = 150
-    START_OPACITY = 0.90
+    START_OPACITY = 0.82
 
     def __init__(self, parent=None):
         super().__init__(parent)

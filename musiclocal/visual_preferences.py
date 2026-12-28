@@ -9,6 +9,10 @@ def apply_visual_preferences(window):
     from .lunar_cat import CatIllustration
     from .lunar_cat_live import LiveLunarCat
     mode = window._lunar_motion
+    if mode != "full":
+        from .motion import Channel
+        for channel in window.findChildren(Channel):
+            channel.settle()
     for hero in window.findChildren(LunarHero):
         hero.set_motion(mode)
     for cat in window.findChildren(CatIllustration):

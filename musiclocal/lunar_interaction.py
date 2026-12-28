@@ -532,14 +532,23 @@ class LunarInteraction(QObject):
     def eventFilter(self, source, event):
         w = self.window_ref
 
+        kind = event.type()
+        if kind not in (QEvent.Type.Resize, QEvent.Type.Show, QEvent.Type.Hide,
+                        QEvent.Type.WindowStateChange, QEvent.Type.MouseButtonPress,
+                        QEvent.Type.Enter, QEvent.Type.FocusIn):
+            return False
         if not isinstance(source, QWidget):
             return False
 
         if source.window() is not w:
             return False
 
-        kind = event.type()
-
+        if kind in (QEvent.Type.Enter, QEvent.Type.FocusIn, QEvent.Type.MouseButtonPress):
+            from .motion import attach
+            if attach(source):
+                if kind != QEvent.Type.MouseButtonPress:
+                    source._flow_feedback.focus.to(1)
+                return False
         if kind in (
             QEvent.Type.Resize,
             QEvent.Type.Show,
