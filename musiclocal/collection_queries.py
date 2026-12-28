@@ -246,7 +246,7 @@ def timeline(connect, period="all"):
             f"{local:%H:%M}  ·  {format_ms(listened)}",
             cover=cover or "",
             kind="history",
-            artwork_audio=audio or ""
+            artwork_audio=audio or "", artist=artist or ""
         ))
 
     caption = (

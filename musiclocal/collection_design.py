@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from functools import lru_cache
 
 from PyQt6.QtCore import QAbstractListModel, QModelIndex, QObject, QPointF, QRect, QRectF, QSize, Qt, QThreadPool, QTimer, pyqtSignal
-from PyQt6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen, QPixmap
+from PyQt6.QtGui import QColor, QCursor, QFontMetrics, QFont, QPainter, QPainterPath, QPen, QPixmap
 from PyQt6.QtWidgets import (
     QFrame, QHBoxLayout, QLabel, QListView, QPushButton, QStyle,
     QStyledItemDelegate, QVBoxLayout,
@@ -33,6 +33,7 @@ class Entry:
     heading: bool = False
     artwork_audio: str = ""
     album_count: int = 0
+    artist: str = ""
 
 
 def track_entry(track, index, subtitle="", detail=""):
@@ -538,7 +539,7 @@ class EntryDelegate(QStyledItemDelegate):
                 painter,
                 QRect(rect.x()+15, rect.bottom()-29,
                       rect.width()-30, 21),
-                entry.subtitle, 14, flow.MUTED
+                entry.subtitle, 14, ink
             )
             return
         if entry.kind == "artists":
@@ -588,7 +589,25 @@ class EntryDelegate(QStyledItemDelegate):
         self._text(painter, QRect(inner.x(), art.bottom() + 29, inner.width(), 18), entry.subtitle, 13, flow.MUTED)
 
     # LUNAR_HISTORY_REFINEMENT
+    @staticmethod
+    def artist_target(rect, entry):
+        history = entry.kind == "history"
+        if not history and not entry.track:
+            return "", QRect()
+        artist = entry.artist if history else entry.subtitle
+        if not artist:
+            return "", QRect()
+        x = rect.x() + (92 if history else 69)
+        middle = max(60, rect.width() - 225)
+        width = rect.right() - x - 170 if history else (middle * 57 // 100 if middle > 305 else middle)
+        metrics = QFontMetrics(font(14 if history else 13))
+        return artist, QRect(x, rect.y() + (34 if history else 29),
+                             min(width, metrics.horizontalAdvance(artist) + 2), 25)
+
     def _row(self, painter, rect, option, entry):
+        artist, target = self.artist_target(rect, entry)
+        linked = artist and bool(option.state & QStyle.StateFlag.State_MouseOver) and target.contains(self.view.viewport().mapFromGlobal(QCursor.pos()))
+        ink = flow.ACCENT if linked else flow.MUTED
         if entry.kind == "history":
             hover = bool(
                 option.state & QStyle.StateFlag.State_MouseOver
@@ -695,7 +714,7 @@ class EntryDelegate(QStyledItemDelegate):
         subtitle = entry.subtitle
         if track and name_width == middle and entry.detail:
             subtitle = " · ".join(filter(None, (subtitle, entry.detail)))
-        self._text(painter, QRect(x, rect.y() + 30, name_width, 19), subtitle, 13, flow.MUTED, highlight=True)
+        self._text(painter, QRect(x, rect.y() + 30, name_width, 19), subtitle, 13, ink, highlight=True)
         if track and name_width != middle:
             self._text(painter, QRect(x + name_width + 12, rect.y() + 16, middle - name_width - 12, 26),
                        entry.detail, 13, flow.MUTED, highlight=True)
@@ -757,11 +776,13 @@ class EntryDelegate(QStyledItemDelegate):
 class EntryView(QListView):
     opened = pyqtSignal(object)
     album_play = pyqtSignal(object)
+    artist_clicked = pyqtSignal(str)
     favorite = pyqtSignal(object)
     menu = pyqtSignal(object, object)
 
     def __init__(self, shelf, *, cards=False, tall=False, cell_width=190):
         super().__init__()
+        self._consumed = False
         self.cards = cards
         self.tall = tall
         self.cell_width = cell_width
@@ -840,7 +861,41 @@ class EntryView(QListView):
         if entry and not entry.heading:
             self.opened.emit(entry)
 
+    def keyPressEvent(self, event):
+        if event.key() == Qt.Key.Key_Escape and self.windowType() == Qt.WindowType.Popup:
+            self.hide()
+            return
+        super().keyPressEvent(event)
+
+    def mouseMoveEvent(self, event):
+        point = event.position().toPoint()
+        index = self.indexAt(point)
+        entry = index.data(Qt.ItemDataRole.UserRole)
+        if entry and not self.cards:
+            rect = self.visualRect(index).adjusted(0, 1, -2, -2)
+            _, target = self.entry_delegate.artist_target(rect, entry)
+            active = target.contains(point) or (entry.track and any(
+                box.contains(point) for box in self.entry_delegate.action_rects(rect)))
+            self.viewport().setCursor(Qt.CursorShape.PointingHandCursor if active else Qt.CursorShape.ArrowCursor)
+            self.viewport().update(rect)
+        else:
+            self.viewport().unsetCursor()
+        super().mouseMoveEvent(event)
+
+    def mouseDoubleClickEvent(self, event):
+        if not self._consumed:
+            super().mouseDoubleClickEvent(event)
+        else:
+            event.accept()
+
+    def mouseReleaseEvent(self, event):
+        if self._consumed and event.button() == Qt.MouseButton.LeftButton:
+            event.accept()
+            return
+        super().mouseReleaseEvent(event)
+
     def mousePressEvent(self, event):
+        self._consumed = False
         index = self.indexAt(event.position().toPoint())
         entry = index.data(Qt.ItemDataRole.UserRole)
         if entry and self.cards and entry.kind == "albums" and entry.album_count and event.button() == Qt.MouseButton.LeftButton:
@@ -853,8 +908,14 @@ class EntryView(QListView):
             rect = self.visualRect(index).adjusted(0, 1, -2, -2)
             favorite, menu = self.entry_delegate.action_rects(rect)
             point = event.position().toPoint()
+            artist, target = self.entry_delegate.artist_target(rect, entry)
+            if target.contains(point):
+                self._consumed = True
+                self.artist_clicked.emit(artist)
+                return
             if entry.track and (favorite.contains(point) or menu.contains(point)):
                 self.setCurrentIndex(index)
+                self._consumed = True
                 if favorite.contains(point):
                     self.favorite.emit(entry)
                 else:
@@ -865,7 +926,8 @@ class EntryView(QListView):
                 if entry.kind == "history"
                 else QRect(rect.x()+9, rect.y()+7, 45, 45)
             )
-            if cover_hitbox.contains(point):
+            if cover_hitbox.contains(point) or self.windowType() == Qt.WindowType.Popup:
+                self._consumed = True
                 self.setCurrentIndex(index)
                 self.opened.emit(entry)
                 return

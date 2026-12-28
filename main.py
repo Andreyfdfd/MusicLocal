@@ -103,6 +103,7 @@ from functools import partial
 
 
 
+from musiclocal import recycle
 from musiclocal import database, library, listening, lunar_mix, playback_queue, playlists, scanning, transfer
 
 from musiclocal import listening_view, lunar_flow
@@ -6735,6 +6736,10 @@ class PlayerBar(QFrame):
             if getattr(self, "_queue_tracks", None) is not queue:
 
                 self._queue_tracks = queue
+                self.queue.tracks = queue
+                if self.queue.popup_list is not None:
+                    self.queue.popup_list.hide()
+                    self.queue.popup_list.entries([])
 
                 self.queue.clear()
 
@@ -7670,7 +7675,15 @@ class MainWindow(QMainWindow):
 
         if self._lunar:
 
-            self.overview = lunar_flow.LunarOverview()
+            self.catalog_shelf = collection_design.CoverShelf(
+                load_qimage_from_cover, resolve_track_cover_path, self
+            )
+            self.overview = lunar_flow.LunarOverview(self.catalog_shelf)
+            self.overview.artist.clicked.connect(
+                lambda: self.show_artist_tracks(self.overview.artist.full_text())
+            )
+            self.overview.recent.favorite.connect(self._toggle_collection_favorite)
+            self.overview.recent.menu.connect(self._track_menu)
 
             self.overview.history_requested.connect(self.show_history)
 
@@ -7883,6 +7896,16 @@ class MainWindow(QMainWindow):
 
 
         self.player_bar = PlayerBar(lunar=self._lunar)
+        if self._lunar:
+            combo = self.player_bar.queue
+            popup = collection_design.EntryView(self.catalog_shelf)
+            popup.setParent(combo, Qt.WindowType.Popup)
+            combo.popup_list = popup
+            combo.tracks = []
+            popup.opened.connect(lambda entry: (popup.hide(), self.on_queue_clicked(entry.key)))
+            popup.artist_clicked.connect(lambda artist: (popup.hide(), self.show_artist_tracks(artist)))
+            popup.favorite.connect(self._toggle_collection_favorite)
+            popup.menu.connect(self._track_menu)
 
         self.player_bar.open_now_playing.connect(self.show_now_playing)
 
@@ -7984,11 +8007,7 @@ class MainWindow(QMainWindow):
 
     def _build_lunar_library(self):
 
-        shelf = self.catalog_shelf = collection_design.CoverShelf(
-
-            load_qimage_from_cover, resolve_track_cover_path, self
-
-        )
+        shelf = self.catalog_shelf
 
         self.library = collection_pages.TracksPage(shelf, self._track_menu, "Композиции", sort=True)
 
@@ -8134,6 +8153,10 @@ class MainWindow(QMainWindow):
 
         )
 
+        for view in (self.overview.recent, self.history_page.items,
+                     self.search_page.items, self.playlists_page.items):
+            view.artist_clicked.connect(self.show_artist_tracks)
+        self.history_page.items.menu.connect(self._history_menu)
         self.search_page.menu.connect(self._collection_menu)
 
         self.search_page.favorite.connect(self._toggle_collection_favorite)
@@ -8159,6 +8182,12 @@ class MainWindow(QMainWindow):
         self._track_favorite_changed(track.get("id"), not track.get("favorite", False))
 
 
+
+    def _history_menu(self, entry, position):
+        if entry.kind == "history":
+            track = library.find_history_track(db_connect, entry.key)
+            if track:
+                self._track_menu(collection_design.track_entry(track, entry.key), position)
 
     def _track_menu(self, entry, position, view=None):
 
@@ -8192,9 +8221,108 @@ class MainWindow(QMainWindow):
 
         menu.addAction(_lunar_ui_tr("Открыть альбом"), lambda: self._open_album_from_link(track.get("album_id"), track.get("album", "")))
 
+        menu.addSeparator()
+        menu.addAction(_lunar_ui_tr("Удалить файл"), lambda: self._delete_file(track))
         menu.exec(position)
 
+    def _delete_file(self, track):
+        folder = self.music_folder
+        path = Path(track["file_path"])
+        released = False
+        playing = False
+        position = 0
 
+        def release():
+            nonlocal released, playing, position
+            if self.player and self._player_media_path and Path(self._player_media_path) == path:
+                playing = self.player.state() == PlaybackState.PLAYING
+                position = max(0, self.player.position_ms())
+                self._stop_playback()
+                released = True
+                self.player.unload()
+
+        try:
+            if not self._music_folder_configured:
+                raise ValueError("Сначала выберите папку медиатеки.")
+            identity = recycle.inspect_file(folder, path)
+            dialog = QMessageBox(self)
+            dialog.setWindowTitle(_lunar_ui_tr("Удалить файл"))
+            dialog.setTextFormat(Qt.TextFormat.PlainText)
+            dialog.setText(_lunar_ui_tr("Переместить файл в корзину?"))
+            dialog.setInformativeText(f"{track['track_name']}\n{path}")
+            dialog.setStandardButtons(QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel)
+            dialog.setDefaultButton(QMessageBox.StandardButton.Cancel)
+            if dialog.exec() != QMessageBox.StandardButton.Yes:
+                return
+            if self.scan_running or self.music_folder != folder or self._closing:
+                raise ValueError("Дождитесь окончания обновления медиатеки.")
+            recycle.recycle_track(db_connect, folder, track, identity, release)
+        except (OSError, sqlite3.Error, ValueError, RuntimeError) as exc:
+            if released and path.is_file():
+                self._resume_position_pending = position
+                if playing:
+                    self._start_current()
+            QMessageBox.warning(self, _lunar_ui_tr("Удалить файл"), str(exc))
+            return
+        self._file_recycled(path, playing)
+
+    def _file_recycled(self, path, playing):
+        self._queue_restore_task = None
+        self._catalog_audio_query.active = None
+        current = bool(self.current_path and Path(self.current_path) == path)
+        keep = [i for i, t in enumerate(self.queue) if Path(t["file_path"]) != path]
+        remap = {old: new for new, old in enumerate(keep)}
+        self.queue = [self.queue[i] for i in keep]
+        self._unavailable_queue_items = {remap[i] for i in self._unavailable_queue_items if i in remap}
+        self.history_pos = sum(i in remap for i in self.history[:self.history_pos + 1]) - 1
+        self.history = [remap[i] for i in self.history if i in remap]
+        if current:
+            self._play_after_vlc_init = self._deferred_play = False
+            self._resume_position_pending = 0
+            self.current_path = self._player_media_path = ""
+            self.current_track = None
+            self.track_duration = 0
+            previous = self.queue_index
+            self.queue_index = -1
+            if self.queue:
+                next_index = min(len(self.queue) - 1, sum(i < previous for i in keep))
+                self._apply_selected_track(next_index, False)
+                if playing:
+                    self._start_current()
+            else:
+                self._set_mix_mode(None)
+                self.player_bar.set_track(None)
+                self.player_bar.set_progress(0, 0)
+                self.now_playing_page.set_track(None)
+                self.home.set_now_playing(None)
+                self.overview.set_track(None)
+                self.settings.update(last_track_rel="", last_track_media_id="", last_position_ms=0)
+                self._settings_timer.start()
+        else:
+            self.queue_index = remap.get(self.queue_index, -1)
+        self.player_bar.set_queue(self.queue, self.queue_index)
+        try:
+            playback_queue.save_queue(QUEUE_PATH, self.music_folder, self.queue, mix=self._mix_active)
+        except OSError as exc:
+            self.statusBar().showMessage(f"Не удалось сохранить очередь: {exc}", 5000)
+        self._mark_lunar_views(self.current_path)
+        self.album_page.set_playing(self.current_path)
+        for page in (self.library, self.favorites_page, self.artist_detail, self.genre_detail):
+            page.set_playing(self.current_path)
+            page.refresh(clear=True)
+        if self.album_page.album_id is not None:
+            self.album_page.load(self.album_page.album_id)
+        for grid in (self.album_grid, self.artists_page, self.genres_page):
+            if hasattr(grid, "reader"):
+                grid.refresh(grid.reader)
+        self.search_page.groups = {}
+        self.search_page.search(self.search_page.query)
+        self.playlists_page.refresh()
+        self.history_page.refresh()
+        self._refresh_recent()
+        for key, tracks in self._mix_groups.items():
+            self._mix_groups[key] = [t for t in tracks if Path(t["file_path"]) != path]
+        self._refresh_mix()
 
     def _collection_menu(self, entry, position):
 
@@ -9216,7 +9344,8 @@ class MainWindow(QMainWindow):
 
         self._recent_query.load(
 
-            lambda: fetch_listening_view("История", limit=20),
+            lambda: library.recent_tracks(db_connect, fetch_listening_view("История", limit=20))
+            if self._lunar else fetch_listening_view("История", limit=20),
 
             lambda rows, error: self.overview.set_recent(rows or [], error=error is not None)
 
@@ -11716,7 +11845,8 @@ class MainWindow(QMainWindow):
 
             for view in (self.artist_detail.track_list, self.genre_detail.track_list,
 
-                         self.search_page.items, self.playlists_page.items):
+                         self.search_page.items, self.playlists_page.items,
+                         self.overview.recent, self.player_bar.queue.popup_list):
 
                 view.entry_model.set_playing(path)
 
@@ -11752,7 +11882,8 @@ class MainWindow(QMainWindow):
 
             for page_list in (*visible_lists, self.artist_detail.track_list, self.genre_detail.track_list,
 
-                              self.search_page.items, self.playlists_page.items):
+                              self.search_page.items, self.playlists_page.items,
+                              self.overview.recent, self.player_bar.queue.popup_list):
 
                 page_list.entry_model.set_favorites(updated, value)
 
@@ -11798,6 +11929,11 @@ class MainWindow(QMainWindow):
 
                 button.blockSignals(False)
 
+        if self._lunar:
+            for tracks in self._mix_groups.values():
+                for track in tracks:
+                    if track.get("id") in updated:
+                        track["favorite"] = value
         if self.favorites_page.isVisible():
 
             self.favorites_page.refresh()

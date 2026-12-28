@@ -9,12 +9,11 @@ from pathlib import Path
 
 from PyQt6.QtCore import QObject, QPointF, QRectF, QRunnable, QSize, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QBrush, QColor, QIcon, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap
-from PyQt6.QtWidgets import QFrame, QGridLayout, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QPushButton, QVBoxLayout, QWidget
+from PyQt6.QtWidgets import QFrame, QGridLayout, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
 
-from .collection_views import ITEM_DATA
 from . import lunar_mix
 from .design import ACCENT, ACCENT_HOVER, ACCENT_PRESSED, BG, BG_DEEP, BORDER, DIM, LUNAR, MUTED, SURFACE, SURFACE_ACTIVE, SURFACE_HOVER, TEXT
-from .visuals import ElidedLabel
+from .visuals import ClickableElidedLabel, ElidedLabel
 
 SPACE = LUNAR["spacing"]
 RADIUS = LUNAR["radius"]
@@ -333,7 +332,7 @@ class LunarOverview(QWidget):
     mix_requested = pyqtSignal(str)
     mix_toggle_requested = pyqtSignal()
 
-    def __init__(self):
+    def __init__(self, shelf):
         super().__init__()
         self.setObjectName("LunarOverview")
         self._has_track = False
@@ -356,6 +355,8 @@ class LunarOverview(QWidget):
         self.current = ElidedLabel(color=MUTED)
         self.current.setObjectName("LunarCaption")
         copy.addWidget(self.current)
+        self.artist = ClickableElidedLabel(color=MUTED, compact=True)
+        copy.addWidget(self.artist)
         copy.addSpacing(SPACE["small"])
         self.resume = QPushButton()
         self.resume.setObjectName("LunarPrimary")
@@ -413,12 +414,13 @@ class LunarOverview(QWidget):
         recent_box.setObjectName("LunarPanel")
         recent_layout = QVBoxLayout(recent_box)
         recent_layout.setContentsMargins(SPACE["small"], SPACE["small"], SPACE["small"], SPACE["small"])
-        self.recent = QListWidget()
+        from .collection_design import EntryView
+        self.recent = EntryView(shelf)
         self.recent.setObjectName("LunarRecent")
         self.recent.setUniformItemSizes(True)
         self.recent.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.recent.setIconSize(QSize(24, 24))
-        self.recent.itemActivated.connect(lambda item: self.track_requested.emit(item.data(ITEM_DATA)))
+        self.recent.opened.connect(lambda entry: self.track_requested.emit(entry.key))
         self.empty = label("", "LunarCaption")
         self.empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.empty.setWordWrap(True)
@@ -440,6 +442,7 @@ class LunarOverview(QWidget):
         self.live_cat = LiveLunarCat(self, recent_box)
 
         actions.addWidget(self.live_cat, 1)
+        actions.addStretch()
         grid.addLayout(actions, 1, 1)
         self.set_track(None)
         self.set_recent([])
@@ -455,7 +458,8 @@ class LunarOverview(QWidget):
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
-        compact = self.width() < LAYOUT["compact_width"]
+        compact = self.width() < LAYOUT["compact_width"] or self.height() < 610
+        self.layout().setSpacing(SPACE["small"] if self.height() < 610 else SPACE["large"])
         self.hero.setFixedHeight(LAYOUT["hero_compact_height" if compact else "hero_height"])
         self.title.setStyleSheet(f"font-size: {TYPE['display_compact' if compact else 'display']}px")
         self._layout_mix_genres()
@@ -522,8 +526,11 @@ class LunarOverview(QWidget):
         self._has_track = bool(track)
         if track:
             artist = track.get("track_artist") or track.get("artist")
-            _ui.unbind_text(self.current, " · ".join(filter(None, (track["track_name"], artist))))
+            _ui.unbind_text(self.current, track["track_name"])
+            _ui.unbind_text(self.artist, artist or "")
+            self.artist.setVisible(bool(artist))
         else:
+            self.artist.hide()
             _ui.set_text(self.current, 'setText', "Твоя музыка. Твоя орбита.")
         self.set_playing(False)
 
@@ -539,12 +546,8 @@ class LunarOverview(QWidget):
             self.resume.setIcon(icon(glyph, BG_DEEP))
 
     def set_recent(self, rows, error=False):
-        self.recent.clear()
-        for row in rows:
-            item = QListWidgetItem(icon("albums"), f'{row["title"]}  ·  {row["artist"]}')
-            item.setData(ITEM_DATA, row["file_path"])
-            item.setToolTip(item.text())
-            self.recent.addItem(item)
+        from .collection_design import track_entry
+        self.recent.entries(track_entry(track, key) for key, track in rows)
         _ui.set_text(self.empty, 'setText', "Не удалось загрузить историю." if error else "Здесь появятся треки после прослушивания.")
         self.empty.setVisible(not rows)
         self.recent.setVisible(bool(rows))

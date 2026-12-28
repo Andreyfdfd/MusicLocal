@@ -37,7 +37,6 @@ class PageQuery(QObject):
 class TrackView(EntryView):
     track_clicked = pyqtSignal(int)
     favorite_changed = pyqtSignal(int, bool)
-    artist_clicked = pyqtSignal(str)
     album_clicked = pyqtSignal(int, str)
     playlist_requested = pyqtSignal(dict)
 
@@ -598,6 +597,7 @@ class GridPage(QWidget):
             install_cat(self, root, kind)
 
     def refresh(self, reader):
+        self.reader = reader
         self.collection_ready = False
         show_collection_cat(self, False, self.items)
         if hasattr(self,"cat"):
@@ -780,9 +780,10 @@ class SearchPage(QWidget):
         self.groups = {}
         self.section = ""
 
-        self.history_store = QSettings(
-            "Lunar", "MusicLocalSearch"
-        )
+        import os
+        profile = os.environ.get("LOCALMUSIC_PROFILE_DIR")
+        self.history_store = (QSettings(os.path.join(profile, "search.ini"), QSettings.Format.IniFormat)
+                              if profile else QSettings("Lunar", "MusicLocalSearch"))
 
         saved = self.history_store.value(
             "recent_queries", []
@@ -898,6 +899,10 @@ class SearchPage(QWidget):
         self.best_entry = None
         self.best_button.clicked.connect(self.open_best)
         best_layout.addWidget(self.best_button)
+        from .visuals import ClickableElidedLabel
+        self.best_artist = ClickableElidedLabel(compact=True)
+        self.best_artist.clicked.connect(lambda: self.items.artist_clicked.emit(self.best_artist.full_text()))
+        best_layout.addWidget(self.best_artist)
         root.addWidget(self.best_panel)
         self.best_panel.hide()
 
@@ -1149,8 +1154,10 @@ class SearchPage(QWidget):
             entry = self.best_entry
 
             self.best_button.setText(
-                entry.title + "\n" + entry.subtitle
+                entry.title if entry.track else entry.title + "\n" + entry.subtitle
             )
+            self.best_artist.setVisible(bool(entry.track))
+            self.best_artist.setText(entry.subtitle)
 
         for key, label in self.sections.items():
             entries = self.groups.get(key, [])

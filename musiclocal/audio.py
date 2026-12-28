@@ -109,6 +109,9 @@ class VlcAudioEngine:
     def stop(self) -> None:
         self._player.stop()
 
+    def unload(self) -> None:
+        self._player.set_media(None)
+
     def seek(self, position_ms: int) -> None:
         self._player.set_time(max(0, position_ms))
 

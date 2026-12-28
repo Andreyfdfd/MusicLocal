@@ -393,6 +393,25 @@ class QueueComboBox(QComboBox):
         super().__init__(parent)
         self._summary_text = "Очередь"
 
+    popup_list = None
+
+    def showPopup(self):
+        if self.popup_list is None:
+            return super().showPopup()
+        from .collection_design import track_entry
+        view = self.popup_list
+        view.entries(track_entry(track, i) for i, track in enumerate(self.tracks))
+        bounds = self.screen().availableGeometry()
+        width = min(560, bounds.width())
+        height = min(420, max(64, len(self.tracks) * 62), bounds.height())
+        origin = self.mapToGlobal(self.rect().topRight())
+        view.setGeometry(max(bounds.left(), min(origin.x(), bounds.right()) - width + 1),
+                         max(bounds.top(), origin.y() - height), width, height)
+        view.show()
+        view.setFocus()
+        view.setCurrentIndex(view.entry_model.index(self.currentIndex()))
+        view.scrollTo(view.currentIndex(), view.ScrollHint.PositionAtCenter)
+
     def set_summary_text(self, text: str) -> None:
         text = str(text or "Очередь")
         if text != self._summary_text:

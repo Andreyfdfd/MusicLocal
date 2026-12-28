@@ -441,6 +441,28 @@ def tracks_by_media(conn, media_ids: list[str]) -> dict[str, IndexedTrack]:
     return tracks
 
 
+def recent_tracks(connect, rows):
+    """Resolve the bounded home history in one query, preserving listening order."""
+    keys = [row["file_path"] for row in rows]
+    if not keys:
+        return []
+    conn = connect()
+    try:
+        marks = ",".join("?" for _ in keys)
+        records = conn.execute(_base_track_sql(include_listened=False) +
+            f" WHERE t.media_id IN ({marks}) OR t.file_path COLLATE NOCASE IN ({marks}) ORDER BY t.id",
+            keys + keys)
+        lookup = {}
+        for record in records:
+            track = _track_from_row(record)
+            for key in (track["media_id"], track["file_path"]):
+                if key:
+                    lookup.setdefault(key.casefold(), track)
+        return [(key, lookup[key.casefold()]) for key in keys if key.casefold() in lookup]
+    finally:
+        conn.close()
+
+
 def find_history_track(connect, key: str) -> Optional[IndexedTrack]:
     conn = connect()
     try:
